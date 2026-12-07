@@ -1,0 +1,25 @@
+/* ============ НОВОГОДНЕЕ ОФОРМЛЕНИЕ (папка winter/) ============
+   Убрать всё после праздников: `node tools/remove-winter.js` (см. DEV_NOTES.md, раздел «Новогоднее оформление»).
+   Включается классом body.winter (настройка «Новогоднее оформление»). Картинки лежат в winter/art/. */
+body.winter{--wcap:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='10' shape-rendering='crispEdges'%3E%3Crect x='6' y='0' width='12' height='4' fill='%23fff'/%3E%3Crect x='26' y='0' width='18' height='4' fill='%23fff'/%3E%3Crect x='50' y='0' width='8' height='4' fill='%23fff'/%3E%3Crect x='2' y='2' width='6' height='2' fill='%23fff'/%3E%3Crect x='30' y='2' width='8' height='2' fill='%23fff'/%3E%3Crect x='0' y='4' width='64' height='3' fill='%23fff'/%3E%3Crect x='0' y='7' width='10' height='2' fill='%23dcecf8'/%3E%3Crect x='14' y='7' width='16' height='2' fill='%23dcecf8'/%3E%3Crect x='34' y='7' width='18' height='2' fill='%23dcecf8'/%3E%3Crect x='56' y='7' width='8' height='2' fill='%23dcecf8'/%3E%3Crect x='2' y='9' width='5' height='1' fill='%23a9c4dc'/%3E%3Crect x='18' y='9' width='8' height='1' fill='%23a9c4dc'/%3E%3Crect x='38' y='9' width='6' height='1' fill='%23a9c4dc'/%3E%3Crect x='58' y='9' width='3' height='1' fill='%23a9c4dc'/%3E%3C/svg%3E")}
+/* снег на верхних гранях рамок: лежит поверх фона панелей, поэтому ничего не обрезается */
+body.winter header,body.winter .glass:not(.lc):not(.hint):not(.ddb):not(.vrow):not(.search):not(.pill):not(.winp):not(.shotp){background-image:var(--wcap),var(--tex);background-repeat:repeat-x,repeat;background-position:0 0,0 0;background-size:64px 10px,auto}
+#wdecor{position:fixed;inset:0;z-index:60;pointer-events:none;overflow:hidden}
+#wdecor *{pointer-events:none}
+#wsnow{position:fixed;inset:0;z-index:61;pointer-events:none;width:100%;height:100%}
+.wd{position:absolute;image-rendering:pixelated;transform-origin:50% 0;will-change:auto}
+.wd.sw1{animation:wsway 4.4s ease-in-out infinite alternate}
+.wd.sw2{animation:wsway 5.6s ease-in-out -1.7s infinite alternate}
+.wd.sw3{animation:wsway 3.6s ease-in-out -.9s infinite alternate}
+.wd.fix{transform-origin:50% 50%}
+.wd.tw{animation:wtwink 2.4s steps(3) infinite}
+.wg{position:absolute;overflow:visible}
+.wg .wire{fill:none;stroke:#1d3b24;stroke-width:2}
+.wg .bulb{animation:wbulb 1.6s steps(1) infinite}
+.wg .glow{animation:wbulb 1.6s steps(1) infinite;opacity:.35}
+.wg .b1,.wg .g1{animation-delay:.4s}.wg .b2,.wg .g2{animation-delay:.8s}.wg .b3,.wg .g3{animation-delay:1.2s}
+@keyframes wsway{from{transform:rotate(-5deg)}to{transform:rotate(5deg)}}
+@keyframes wbulb{0%{opacity:1}50%{opacity:.28}}
+@keyframes wtwink{50%{filter:brightness(1.35)}}
+body.idle #wdecor *,body.idle #wdecor{animation-play-state:paused!important}
+body.noanim #wdecor *{animation:none!important}

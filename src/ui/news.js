@@ -4,7 +4,7 @@
 (() => {
   const MON = ['янв.', 'фев.', 'мар.', 'апр.', 'мая', 'июн.', 'июл.', 'авг.', 'сен.', 'окт.', 'ноя.', 'дек.'];
   const fmtDate = (ms) => { const d = new Date(ms); return `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`; };
-  const TAGS = { release: 'Релиз', snapshot: 'Снапшот', news: 'Новость' };
+  const TAGS = { release: 'Релиз', snapshot: 'Снапшот', news: 'Новость', community: 'Сообщество', mods: 'Моды', xbox: 'Xbox', games: 'Игры' };
   const PAGE = 15, REFRESH_MS = 10 * 60 * 1000, SLIDE_MS = 5000;
   const N = { items: [], shown: PAGE, state: 'load', offline: false, busy: false, hidden: false, ang: 0, sig: '' };
   const list = $('nlist'), box = $('news');
@@ -111,7 +111,7 @@
   const closeDetail = () => { tok++; $('newsm').classList.remove('on'); };
   const openDetail = async (i) => {
     const it = N.items[i]; if (!it) return; const my = ++tok; D = { it, im: [...it.images], s: 0 };
-    $('newsb').innerHTML = `<div class=nh1>${esc(it.title)}</div><div class=nmeta><span class=ndt>${ic('cal')}${fmtDate(it.date)}</span><span class=tag>${TAGS[it.tag] || 'Новость'}</span></div><div id=ngal></div><p class=ndesc id=ndesc>${esc(it.desc)}</p><div id=ntxt class=ntxt><div class=nmsg><div class=bigspin></div></div></div><div class=nsite id=nsite></div>`;
+    $('newsb').innerHTML = `<div class=nh1>${esc(it.title)}</div><div class=nmeta><span class=ndt>${ic('cal')}${fmtDate(it.date)}</span><span class=tag>${TAGS[it.tag] || 'Новость'}${it.site ? ' · ' + esc(it.site) : ''}</span></div><div id=ngal></div><p class=ndesc id=ndesc>${esc(it.desc)}</p><div id=ntxt class=ntxt><div class=nmsg><div class=bigspin></div></div></div><div class=nsite id=nsite></div>`;
     drawGal(); $('newsm').classList.add('on'); $('newsb').scrollTop = 0;
     const r = await totem.newsItem(it.id).catch((e) => ({ ok: false, error: String(e?.message || e) }));
     if (my !== tok) return;

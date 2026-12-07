@@ -26,17 +26,21 @@
     for (const id of ids) { const b = r.ok ? r.r?.[id] : null; const im = b ? await loadImg(id, b) : null; if (im) IMGS.set(id, im); else FAIL.add(id); shown(id); }
     if (PEND.size) flush();
   };
-  const shown = (id) => { const st = CARDS.get(id); if (!st) return; const im = IMGS.get(id); st.el.querySelector('.kcf').classList.remove('ld'); if (!im) { st.el.classList.add('bad'); return; } st.ready = true;
+  // скин без картинки в каталоге не показываем (раньше оставалась пустая карточка со знаком вопроса): убираем её и подтягиваем следующие
+  let refillT = 0;
+  const dropCard = (st) => { io.unobserve(st.el); ro.unobserve(st.el.querySelector('.kcf')); CARDS.delete(st.id); st.el.remove(); S.view = S.view.filter((s) => s.id !== st.id); S.shown = Math.max(0, S.shown - 1); info();
+    clearTimeout(refillT); refillT = setTimeout(() => { const b = $('kcb'); if (b && b.scrollHeight - b.scrollTop - b.clientHeight < 700) more(); }, 120); };
+  const shown = (id) => { const st = CARDS.get(id); if (!st) return; const im = IMGS.get(id); st.el.querySelector('.kcf').classList.remove('ld'); if (!im) { dropCard(st); return; } st.ready = true;
     if (!sheetTried) { sheetTried = true; try { sheet = Skin.makeSheet(); } catch { sheet = null; } }
     if (sheet) sheet.setTex(id, im); else { st.static = true; st.dirty = true; } kick(); };
 
   // ---------- фильтры и список ----------
-  const view = () => { const f = S.f, q = f.q.trim().toLowerCase(), now = Date.now(); let a = S.all.filter((s) => (!q || s.name.toLowerCase().includes(q) || s.author.toLowerCase().includes(q)) && (!f.model || s.model === f.model) && (!f.author || s.author === f.author) && (!f.period || s.created >= now - PER[f.period]) && !(f.hide && S.got[s.id]));
+  const view = () => { const f = S.f, q = f.q.trim().toLowerCase(), now = Date.now(); let a = S.all.filter((s) => !FAIL.has(s.id) && (!q || s.name.toLowerCase().includes(q) || s.author.toLowerCase().includes(q)) && (!f.model || s.model === f.model) && (!f.author || s.author === f.author) && (!f.period || s.created >= now - PER[f.period]) && !(f.hide && S.got[s.id]));
     const cmp = { pop: (x, y) => y.downloads - x.downloads || y.created - x.created, new: (x, y) => y.created - x.created, old: (x, y) => x.created - y.created, name: (x, y) => x.name.localeCompare(y.name, 'ru') }[f.sort];
     return a.sort(cmp); };
   const dirty = () => { const f = S.f; return !!(f.q || f.model || f.period || f.author || f.hide || f.sort !== 'pop'); };
   const msg = (html) => { $('kcmsg').innerHTML = html; $('kcmsg').hidden = !html; };
-  const info = () => { $('kcn').innerHTML = S.loaded ? `Найдено: <b>${S.view.length}</b> из ${S.all.length}` + (S.stale ? ' · <span class=warn>нет связи, показан сохранённый список</span>' : '') + (S.source === 'site' ? ' · <span class=tag title="Скины и информация о них берутся с сайта craftdex.net">craftdex.net</span>' : '') : ''; $('kz').hidden = !dirty(); };
+  const info = () => { $('kcn').innerHTML = S.loaded ? `Найдено: <b>${S.view.length}</b> из ${S.all.length}` + (S.stale ? ' · <span class=warn>нет связи, показан сохранённый список</span>' : '') + (S.source === 'site' ? ' · <span class=tag title="Скины берутся с сайта craftdex.net и официальных серверов Mojang">craftdex.net + Mojang</span>' : '') : ''; $('kz').hidden = !dirty(); };
   const authors = () => { const sel = $('ka'), cur = S.f.author, list = [...new Set(S.all.map((s) => s.author))].sort((a, b) => a.localeCompare(b, 'ru')); if (cur && !list.includes(cur)) S.f.author = '';
     sel.innerHTML = '<option value="">Все авторы</option>' + list.map((a) => `<option value="${esc(a)}"${a === S.f.author ? ' selected' : ''}>${esc(a)}</option>`).join(''); };
   const cardHtml = (s, i) => `<div class="kcc${S.got[s.id] ? ' got' : ''}" data-id="${esc(s.id)}" tabindex=0 style="animation-delay:${(i % 12) * 35}ms"><div class="kcf ld"><canvas class=kcv></canvas>${s.model === 'slim' ? '<span class=kcl>Slim</span>' : ''}<span class=kcg2 title="Уже в «Моих скинах»">${ic('check')}</span><span class=kcsk></span></div>`

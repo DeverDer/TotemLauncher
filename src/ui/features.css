@@ -1,0 +1,29 @@
+/* Окна обновления модов и «Поделиться с ИИ» */
+.pxck{position:relative;display:inline-block;width:22px;height:22px;flex:none}
+.pxck input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer;z-index:1}
+.pxck i{position:absolute;inset:0;background:hsl(var(--h) calc(40% * var(--s)) 7%);box-shadow:0 0 0 2px var(--e),0 0 0 3px var(--fd),0 0 0 4px var(--fo),inset 0 2px 0 rgba(0,0,0,.45);transition:transform .12s steps(2)}
+.pxck i::after{content:'';position:absolute;left:5px;top:3px;width:6px;height:11px;border:solid #fff;border-width:0 4px 4px 0;transform:rotate(40deg) scale(0);transition:transform .16s steps(3)}
+.pxck input:checked+i{background:var(--a2)}
+.pxck input:checked+i::after{transform:rotate(40deg) scale(1)}
+.pxck input:active+i{transform:scale(.8)}
+.mum,.ashm{z-index:90}
+.mup{width:600px;max-width:94%;max-height:90%;display:flex;flex-direction:column;text-align:left;padding:22px 24px}
+.muh{font-size:22px;text-align:center}.musub{text-align:center;color:var(--mut);margin:6px 0 12px;font-size:14px}
+.muall{display:flex;align-items:center;gap:12px;padding:6px 10px;cursor:pointer}
+.mul{overflow:auto;display:flex;flex-direction:column;gap:6px;min-height:80px;flex:1;margin:6px 0 14px;padding-right:6px}
+.mur{display:flex;align-items:center;gap:12px;padding:8px 10px;background:var(--panel2);box-shadow:0 0 0 2px var(--fe);cursor:pointer}
+.muic{width:36px;height:36px;flex:none;image-rendering:pixelated;object-fit:cover;display:flex;align-items:center;justify-content:center}
+.mut2{min-width:0}.mut2 b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mut2 small{color:var(--mut)}
+.mubt{display:flex;gap:12px;justify-content:flex-end}.mubt .btn{min-width:150px}.mubt .btn:disabled{opacity:.5}
+/* Поделиться с ИИ */
+.ashp{width:720px;max-width:95%;max-height:92%;display:flex;flex-direction:column;text-align:left;padding:22px 24px}
+.ashp h3{margin:12px 0 6px}.ashp textarea{width:100%;box-sizing:border-box;min-height:84px;resize:vertical;background:var(--panel2);color:var(--tx);border:0;box-shadow:0 0 0 2px var(--fe);padding:10px;font:inherit}
+.ashp .ashbt{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}.ashp .ashbt .btn{flex:1;min-width:150px}
+.ashp .ashprev{max-height:150px;overflow:auto;white-space:pre-wrap;font:12px/1.35 ui-monospace,Consolas,monospace;background:rgba(0,0,0,.35);padding:8px;margin-top:6px;box-shadow:0 0 0 2px var(--fe)}
+.ashp .ashops{display:flex;flex-direction:column;gap:6px;max-height:240px;overflow:auto;margin-top:8px}
+.ashp .ashop{display:flex;align-items:center;gap:12px;padding:8px 10px;background:var(--panel2);box-shadow:0 0 0 2px var(--fe)}
+.ashp .ashop small{color:var(--mut);display:block}
+.ashp .ashtabs{display:flex;gap:8px;margin:10px 0 4px}.ashp .ashtabs .btn{flex:1}.ashp .ashtabs .btn.on{filter:brightness(1.3)}
+
+/* простой: лаунчер свёрнут или идёт игра - CSS-анимации на паузе (рисование на canvas/WebGL останавливает idle.js) */
+body.idle *,body.idle *::before,body.idle *::after{animation-play-state:paused!important}

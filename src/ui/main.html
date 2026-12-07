@@ -1,4 +1,7 @@
-<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: https://cdn.modrinth.com https://media.forgecdn.net https://*.forgecdn.net https://avatars.githubusercontent.com https://launchercontent.mojang.com https://www.minecraft.net https://minecraft.net https://*.minecraft.net; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"><link rel=stylesheet href=app.css>
+<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: https:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"><link rel=stylesheet href=app.css>
+<link rel=stylesheet href=intro.css>
+<link rel=stylesheet href=features.css>
+<link rel=stylesheet href=winter/winter.css><!--WINTER-->
 
 <div class=win id=win><div id=bg></div>
 <header><div class=brand><span class=bico><img src=assets/totem.png alt=""></span><span class=bname>Totem <b>Launcher</b></span></div><span class="vsep big"></span><nav class=tabs id=tabs><button class="tab on" data-p=home><i class=pi data-i=home></i><span class=tl><span class=tt><b>Главная</b></span></span></button><button class="tab" data-p=dl><i class=pi data-i=dl></i><span class=tl><span class=tt><b>Загрузки</b></span></span></button><button class="tab" data-p=bl><i class=pi data-i=layers></i><span class=tl><span class=tt><b>Сборки</b></span></span></button><button class="tab" data-p=cat><i class=pi data-i=catalog></i><span class=tl><span class=tt><b>Каталог</b></span></span></button><button class="tab" data-p=sk><i class=pi data-i=steve></i><span class=tl><span class=tt><b>Скин</b></span></span></button><button class="tab" data-p=st><i class=pi data-i=gear></i><span class=tl><span class=tt><b>Настройки</b></span></span></button></nav>
@@ -73,6 +76,7 @@
 <div class=srf><span class=mut id=ramh></span><span class=warn id=ramw></span></div></div>
 <div class=sr><i class="pi sri" data-i=eyeoff></i><div class=srt><b>Скрывать окно лаунчера после захода в игру</b><small>Лаунчер будет свёрнут, пока вы играете.</small></div><label class=sw><input type=checkbox data-k=minimizeOnPlay><i></i></label></div>
 <div class=sr><i class="pi sri" data-i=winback></i><div class=srt><b>Открывать после выхода из игры</b><small>Лаунчер автоматически откроется, когда игра закроется.</small></div><label class=sw><input type=checkbox data-k=showAfterExit><i></i></label></div>
+<div class=sr><i class="pi sri" data-i=refresh></i><div class=srt><b>Проверять обновления модов</b><small>Лаунчер сам предложит обновить моды выбранной сборки (не чаще раза в 12 часов).</small></div><label class=sw><input type=checkbox data-k=modUpdCheck><i></i></label></div>
 <div class=sr><i class="pi sri" data-i=sparkle></i><div class=srt><b>Анимации интерфейса</b><small>Включить плавные анимации в лаунчере.</small></div><label class=sw><input type=checkbox data-k=anim><i></i></label></div>
 <div class=sr><i class="pi sri" data-i=windows></i><div class=srt><b>Запускать лаунчер вместе с Windows</b><small>Лаунчер будет запускаться при старте системы.</small></div><label class=sw><input type=checkbox data-k=openAtLogin><i></i></label></div>
 <div class=sr><i class="pi sri" data-i=user></i><div class=srt><b>Показывать мой скин в игре</b><small>Для локального аккаунта: скин попадает в игру через ресурс-пак.</small></div><label class=sw><input type=checkbox data-k=skinInGame><i></i></label></div>
@@ -101,6 +105,9 @@
 <div class=sr><i class="pi sri" data-i=sparkle></i><div class=srt><b>Анимация переходов</b><small>Плавные анимации между окнами и вкладками.</small></div><label class=sw><input type=checkbox data-k=transFx><i></i></label></div>
 <div class=sr><i class="pi sri" data-i=shirt></i><div class=srt><b>Скинов в ряд в каталоге</b><small>Сколько карточек помещать в один ряд во вкладке «Скин» → «Каталог». Чем больше — тем мельче карточки и рамки.</small></div><div class=pcols><input type=range id=skcols min=2 max=8 step=1><b class=pct2 id=skcolsv>4</b></div></div>
 <div class=sr><i class="pi sri" data-i=sparkle></i><div class=srt><b>Аура у кнопки «Играть»</b><small>Вращающееся свечение вокруг кнопки «Играть». По умолчанию включено.</small></div><label class=sw><input type=checkbox data-k=playAura><i></i></label></div>
+<div class=sr><i class="pi sri" data-i=star></i><div class=srt><b>Новогоднее оформление</b><small>Гирлянды, носки, леденцы и снег на рамках. Фон и цвет темы меняются выше.</small></div><label class=sw><input type=checkbox data-k=winterDecor><i></i></label></div><!--WINTER-->
+<div class=sr><i class="pi sri" data-i=star></i><div class=srt><b>Падающий снег</b><small>Лёгкий снегопад поверх лаунчера. Останавливается, когда окно свёрнуто.</small></div><label class=sw><input type=checkbox data-k=winterSnow><i></i></label></div><!--WINTER-->
+
 </section>
 
 <section class=ss id=ss-files>
@@ -206,4 +213,10 @@
 <div id=lc1><button class="btn ghost" disabled><i class=pi data-i=lock></i> Войти через Microsoft — пока недоступно</button><button class="btn ghost" id=lely><i class=pi data-i=user></i> Аккаунт Ely.by</button><button class=btn id=lloc><i class=pi data-i=user></i> Локальный аккаунт</button></div>
 <div id=lc2 hidden><input id=lnick class=in maxlength=15 placeholder="Ваш ник (до 15 символов)" style="width:100%;margin-bottom:12px;font-size:16px"><button class=btn id=lgo>Продолжить</button><button class="btn ghost" id=lbk>Назад</button><p class=err id=lerr style="margin:0"></p></div></div></div>
 </div>
-<script src=theme.js></script><script src=icons.js></script><script src=bg.js></script><script src=aura.js></script><script src=skin.js></script><script src=app.js></script><script src=news.js></script><script src=skincat.js></script><script src=chat.js></script><script src=deps.js></script><script src=diag.js></script>
+<script src=idle.js></script><script src=theme.js></script><script src=icons.js></script><script src=bg.js></script><script src=aura.js></script><script src=skin.js></script><script src=app.js></script><script src=app-play.js></script><script src=app-builds.js></script><script src=app-skin.js></script><script src=app-catalog.js></script><script src=app-start.js></script><script src=news.js></script><script src=skincat.js></script><script src=chat.js></script><script src=deps.js></script><script src=whatsnew-icons.js></script>
+<script src=whatsnew.js></script>
+<script src=winter/winter.js></script><!--WINTER-->
+<script src=diag.js></script>
+<script src=modupd.js></script>
+<script src=aishare.js></script>
+<script src=intro.js></script>
