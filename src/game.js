@@ -215,10 +215,7 @@ async function plan(id, dirs, S, signal, fast = false) {
 function crashSummary(p) { // причина краша из отчёта: описание и первая строка исключения
   try { const t = fs.readFileSync(p, 'utf8').split(/\r?\n/), d = t.find((l) => l.startsWith('Description:')) || '', i = t.findIndex((l) => /^[\w.$]+(Exception|Error)\b/.test(l)); return [d, i >= 0 ? t[i] : ''].filter(Boolean).join(' | ').slice(0, 300); } catch { return ''; }
 }
-function extractNatives(natives, ndir) {
-  const AdmZip = require('adm-zip'); fs.mkdirSync(ndir, { recursive: true });
-  for (const n of natives) { const z = new AdmZip(n.jar); for (const e of z.getEntries()) if (!e.isDirectory && !n.exclude.some((x) => e.entryName.startsWith(x))) z.extractEntryTo(e, ndir, false, true); }
-}
+const extractNatives = (natives, ndir) => require('./zipw-core').extractNatives(natives, ndir);
 function mapAssets(idx, dirs, gameDir) {
   const base = idx.map_to_resources ? path.join(gameDir, 'resources') : path.join(dirs.assets, 'virtual', 'legacy');
   for (const [n, o] of Object.entries(idx.objects)) {
@@ -359,7 +356,7 @@ class Game {
           await runTasks(p.tasks, ctx.ac.signal, (r) => ctx.set('downloading', { ...r, percent: r.total ? Math.floor((r.done / r.total) * 100) : 0 }));
         }
         ndir = path.join(p.vdir, 'natives'); const haveNat = fs.existsSync(ndir) && fs.readdirSync(ndir).length > 0;
-        if (!haveNat || (!fast && !this.running)) extractNatives(p.natives, ndir); // чужое окно уже держит эти DLL открытыми (Windows не даст их перезаписать)
+        if (!haveNat || (!fast && !this.running)) await require('./zipw').run('extractNatives', [p.natives, ndir]); // распаковка в потоке; чужое окно уже держит эти DLL открытыми (Windows не даст их перезаписать)
         fs.mkdirSync(gameDir, { recursive: true });
         assetsRoot = p.idx.virtual || p.idx.map_to_resources ? mapAssets(p.idx, d, gameDir) : d.assets;
         fs.writeFileSync(path.join(p.vdir, '.installed'), '1');

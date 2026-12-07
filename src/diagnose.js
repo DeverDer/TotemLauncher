@@ -46,6 +46,9 @@ function analyzeStatic(rows, inst, opts = {}) {
   // известные пары
   const fn = (re) => on.filter((r) => re.test(r.name) || re.test(r.modId || ''));
   const opti = fn(/optifine/i), rival = fn(/^(sodium|iris|embeddium|rubidium|oculus|canvas|vulkanmod)|sodium|embeddium|rubidium|oculus/i).filter((r) => !opti.includes(r));
+  { const { vcmp } = require('./game')._t; // OptiFine как мод Forge/NeoForge работает только до 1.12.2: на новых версиях игра вылетает при загрузке
+    if (opti.length && ['forge', 'neoforge'].includes(inst.loader) && /^\d+(\.\d+)+$/.test(String(inst.mc || '')) && vcmp(String(inst.mc), '1.12.2') > 0)
+      out.push(fnd('error', 'optifine-forge', `OptiFine не работает на ${inst.loader === 'neoforge' ? 'NeoForge' : 'Forge'} ${inst.mc}`, 'Как обычный мод OptiFine запускается на Forge только до 1.12.2, на новых версиях игра вылетает. Выключите его и поставьте Embeddium (скорость) и Oculus/Iris (шейдеры) — кнопка «Буст FPS» делает это сама.', { files: opti.map((r) => r.name), fix: 'disable' })); }
   if (opti.length && rival.length) out.push(fnd('error', 'optifine-clash', 'OptiFine конфликтует с Sodium/Iris/Embeddium', `OptiFine нельзя ставить вместе с ${[...new Set(rival.map(rowName))].slice(0, 4).join(', ')}: выберите что-то одно (Sodium + Iris заменяют OptiFine).`, { files: [...opti, ...rival].map((r) => r.name), fix: 'disable' }));
   if (on.length >= 250 && (opts.ram || 0) && opts.ram < 6144) out.push(fnd('warn', 'ram', `Много модов (${on.length}) при ${opts.ram} МБ памяти`, 'Для больших сборок обычно нужно 6–8 ГБ ОЗУ. Увеличьте память в Настройках, иначе игра может вылетать при загрузке.', { fix: 'ram' }));
   const rank = { error: 0, warn: 1, info: 2 }; return out.sort((a, b) => rank[a.level] - rank[b.level]);

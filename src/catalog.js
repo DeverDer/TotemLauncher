@@ -6,7 +6,7 @@ const UA = { 'User-Agent': 'TotemLauncher/0.15 (https://t.me/TotemLauncher)' };
 const MAX_ENTRY = 1.5e9, MAX_FILES = 60000, MAX_PACK_FILES = 10000, MAX_PACK_BYTES = 8e9;
 let MR = 'https://api.modrinth.com/v2'; const CF = 'https://api.curseforge.com/v1', LOADERS = ['forge', 'fabric', 'neoforge', 'quilt'];
 const FOLDER = { mod: 'mods', resourcepack: 'resourcepacks', shader: 'shaderpacks', datapack: 'datapacks' };
-const NICE = { sodium: 'Sodium', lithium: 'Lithium', 'ferrite-core': 'FerriteCore', entityculling: 'EntityCulling', starlight: 'Starlight', optifine: 'OptiFine' };
+const NICE = { sodium: 'Sodium', lithium: 'Lithium', 'ferrite-core': 'FerriteCore', entityculling: 'EntityCulling', starlight: 'Starlight', optifine: 'OptiFine', embeddium: 'Embeddium', rubidium: 'Rubidium', modernfix: 'ModernFix', oculus: 'Oculus', iris: 'Iris' };
 const sig = () => new AbortController().signal;
 const isCancel = (e, signal) => !!signal?.aborted || e?.message === 'cancelled' || e?.name === 'AbortError';
 // скачивание набора файлов с возможностью отмены: при отмене удаляем то, что успело скачаться в этом задании (файлы, что были до него, не трогаем)
@@ -53,7 +53,7 @@ let TEST_ORIGIN = ''; // для автотестов и скриншотов: с
 const setTestBase = (b) => { if (typeof b === 'string' && /^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(b)) { TEST_ORIGIN = b; MR = b + '/v2'; } };
 const okHost = (u) => { try { if (TEST_ORIGIN && String(u).startsWith(TEST_ORIGIN + '/')) return true; const h = new URL(u); return h.protocol === 'https:' && /(^|\.)(modrinth\.com|forgecdn\.net|curseforge\.com|github\.com|githubusercontent\.com|gitlab\.com)$/.test(h.hostname); } catch { return false; } };
 const fileOf = (v) => v.files.find((f) => f.primary) || v.files[0];
-const badRel = (r) => { const p = String(r); return !p || p.includes('\0') || /^[\\/]|^[A-Za-z]:|:/.test(p) || p.split(/[\\/]/).some((x) => x === '..' || /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(x) || /[. ]$/.test(x)) || p.replace(/\\/g, '/') === '.totem-catalog.json'; }; // абсолютные пути, «..», C:, потоки NTFS, имена CON/NUL…
+const { badRel } = require('./pathsafe'), Zipw = require('./zipw');
 const safeName = (n) => { const b = path.basename(String(n)); if (!/\.(jar|zip|mrpack)$/i.test(b) || b.startsWith('.')) throw new Error('Недопустимое имя файла'); return b; };
 
 // ---------- учёт скачанного: какие проекты каталога уже лежат в сборке ----------
@@ -103,7 +103,7 @@ async function plan(o) { // что будет скачано и есть ли р
 async function install(o, instDir, cb = () => {}, signal) {
   if (o.src === 'cf') { const f = await cfPick(o), sv = path.join(instDir, 'saves'), tmp = path.join(sv, '.dl-' + f.file.id + '.zip');
     await runJob([{ url: f.file.downloadUrl, dest: tmp, sha1: (f.file.hashes || []).find((h) => h.algo === 1)?.value, size: f.file.fileLength, label: f.file.fileName }], cb, signal);
-    try { const w = path.basename(extractWorld(tmp, sv, f.file.fileName)); record(instDir, [{ key: 'cf:' + o.id, folder: 'saves', file: w, title: f.title, icon: o.icon, mc: o.mc, loader: o.loader, src: 'cf' }]); return { installed: [w] }; } finally { try { fs.unlinkSync(tmp); } catch {} } }
+    try { const w = path.basename(await Zipw.run('extractWorld', [tmp, sv, f.file.fileName], signal)); record(instDir, [{ key: 'cf:' + o.id, folder: 'saves', file: w, title: f.title, icon: o.icon, mc: o.mc, loader: o.loader, src: 'cf' }]); return { installed: [w] }; } finally { try { fs.unlinkSync(tmp); } catch {} } }
   if (!FOLDER[o.type]) throw new Error('Неизвестный тип проекта'); const t = await resolve(o.id, o); if (!t) throw new Error('Нет подходящих версий'); const items = [t, ...(o.deps ? flat(t) : [])];
   let base0 = FOLDER[o.type]; // датапаки игра читает только из saves/<мир>/datapacks
   if (o.type === 'datapack') { const w = String(o.world || ''); if (!w || badRel(w) || /[\\/]/.test(w) || !fs.existsSync(path.join(instDir, 'saves', w))) throw new Error('Выберите мир для датапака'); base0 = path.join('saves', w, 'datapacks'); }
@@ -116,17 +116,17 @@ async function install(o, instDir, cb = () => {}, signal) {
 }
 // ---------- сборки .mrpack ----------
 async function installPack(o, instances, cb = () => {}, signal) {
-  const AdmZip = require('adm-zip'), pv = await pickVersion(o.id, { mc: o.mc, loader: o.loader, type: 'modpack' }); if (!pv) throw new Error('У сборки нет файлов для скачивания');
+  const pv = await pickVersion(o.id, { mc: o.mc, loader: o.loader, type: 'modpack' }); if (!pv) throw new Error('У сборки нет файлов для скачивания');
   const f = fileOf(pv.v); if (!okHost(f.url)) throw new Error('Недопустимая ссылка'); const tmp = path.join(os.tmpdir(), 'totem-' + Date.now() + '.mrpack');
   await runTasks([{ url: f.url, dest: tmp, sha1: f.hashes?.sha1, size: f.size, label: 'Сборка ' + (o.title || '') }], signal || sig(), cb);
-  try { const z = new AdmZip(tmp), idx = JSON.parse(z.readAsText('modrinth.index.json')), dp = idx.dependencies || {}, mc = dp.minecraft; if (!mc) throw new Error('В сборке не указана версия Minecraft');
+  try { const idx = JSON.parse(await Zipw.run('readText', [tmp, 'modrinth.index.json'], signal)), dp = idx.dependencies || {}, mc = dp.minecraft; if (!mc) throw new Error('В сборке не указана версия Minecraft');
     const L = dp['fabric-loader'] ? ['fabric', dp['fabric-loader']] : dp.forge ? ['forge', dp.forge] : dp.neoforge ? ['neoforge', dp.neoforge] : dp['quilt-loader'] ? ['quilt'] : ['vanilla', ''];
     if (L[0] === 'quilt') throw new Error('Сборки на Quilt пока не поддерживаются');
     const inst = instances.create({ name: String(o.title || idx.name || 'Сборка').slice(0, 40), mc, loader: L[0], loaderVersion: L[1] }); try { instances.setMeta?.(inst.id, { origin: 'modpack' }); } catch {} const dir = path.resolve(instances.dir(inst)), inside = (p) => path.resolve(p).startsWith(dir + path.sep);
     const files = (idx.files || []).filter((x) => x.env?.client !== 'unsupported'); if (files.length > MAX_PACK_FILES || files.reduce((n, x) => n + (+x.fileSize || 0), 0) > MAX_PACK_BYTES) throw new Error('Сборка слишком большая');
     const tasks = files.map((x) => { const dest = path.join(dir, String(x.path)), url = (x.downloads || [])[0]; if (!badRel(x.path) && inside(dest) && okHost(url)) { /* ok */ } else throw new Error('Недопустимый файл в сборке: ' + x.path); return { url, dest, sha1: x.hashes?.sha1, size: x.fileSize, label: path.basename(x.path) }; });
     try { await runTasks(tasks, signal || sig(), cb); } catch (e) { if (isCancel(e, signal)) { try { instances.remove(inst.id); } catch {} } throw e; } // отмена: недокачанную сборку не оставляем
-    let total = 0, cnt = 0; for (const e of z.getEntries()) { const m = /^(client-)?overrides\/(.+)$/.exec(e.entryName); if (!m || e.isDirectory) continue; if (badRel(m[2])) continue; const t = path.join(dir, m[2]); if (!inside(t)) continue; if (++cnt > MAX_PACK_FILES || (e.header?.size || 0) > MAX_ENTRY) throw new Error('Сборка слишком большая'); const data = e.getData(); if ((total += data.length) > MAX_PACK_BYTES) throw new Error('Сборка слишком большая'); fs.mkdirSync(path.dirname(t), { recursive: true }); fs.writeFileSync(t, data); }
+    await Zipw.run('extractOverrides', [tmp, dir, { maxFiles: MAX_PACK_FILES, maxBytes: MAX_PACK_BYTES, maxEntry: MAX_ENTRY }], signal); // распаковка в отдельном потоке: окно не зависает
     return inst; } finally { try { fs.unlinkSync(tmp); } catch {} }
 }
 // ---------- CurseForge: карты ----------
@@ -150,15 +150,7 @@ async function cfPick(o) {
   const file = fs_.find((f) => f.downloadUrl && okHost(f.downloadUrl)); if (!file) { const e = new Error('Автор карты запретил скачивание вне CurseForge'); e.manual = m.links?.websiteUrl; throw e; }
   return { title: m.name, file, exact: exact && (file.gameVersions || []).includes(o.mc) };
 }
-function extractWorld(zipPath, savesDir, hint) { // распаковка мира в saves/<имя> с защитой путей
-  const AdmZip = require('adm-zip'), ents = new AdmZip(zipPath).getEntries().filter((e) => !e.entryName.includes('__MACOSX')), lv = ents.find((e) => /(^|\/)level\.dat$/.test(e.entryName) && e.entryName.split('/').length <= 3);
-  if (!lv) throw new Error('В архиве нет мира (level.dat)'); if (ents.length > MAX_FILES || ents.reduce((s, e) => s + (e.header?.size || 0), 0) > 2e9) throw new Error('Архив слишком большой');
-  const prefix = lv.entryName.slice(0, -'level.dat'.length), name = ((prefix ? prefix.replace(/\/$/, '').split('/').pop() : path.basename(hint, path.extname(hint))).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 60)) || 'Карта';
-  let dest = path.join(savesDir, name); for (let i = 2; fs.existsSync(dest); i++) dest = path.join(savesDir, `${name} (${i})`); const root = path.resolve(dest);
-  let wrote = 0; try { for (const e of ents) { if (!e.entryName.startsWith(prefix) || e.isDirectory) continue; const rel = e.entryName.slice(prefix.length); if (badRel(rel)) continue; const t = path.join(dest, rel); if (!path.resolve(t).startsWith(root + path.sep)) continue; const data = e.getData(); if ((wrote += data.length) > 2e9) throw new Error('Архив слишком большой (после распаковки)'); fs.mkdirSync(path.dirname(t), { recursive: true }); fs.writeFileSync(t, data); } }
-  catch (e) { fs.rmSync(dest, { recursive: true, force: true }); throw e; } // недоделанный мир не оставляем
-  return dest;
-}
+const { extractWorld } = require('./zipw-core'); // синхронная версия нужна тестам; установка карт идёт через поток (zipw.js)
 // ---------- OptiFine (официальный сайт) и поддержка шейдеров ----------
 async function optifine(inst, cb = () => {}, signal) {
   const page = await tget('https://optifine.net/downloads'), re = /adloadx\?f=(OptiFine_(\d+(?:\.\d+)+)_HD_U_[A-Za-z0-9_]+\.jar)/g; let m, f = null;
@@ -168,16 +160,38 @@ async function optifine(inst, cb = () => {}, signal) {
   if (b.readUInt16BE(0) !== 0x504b) throw new Error('получен не jar-файл'); cb({ op: f, done: b.length, total: b.length, speed: 0 });
   fs.mkdirSync(path.join(inst.dir, 'mods'), { recursive: true }); fs.writeFileSync(path.join(inst.dir, 'mods', f), b); return f;
 }
-async function shaderSupport(inst, cb, signal) { // шейдеры без OptiFine/Iris не работают
-  try { if (fs.readdirSync(path.join(inst.dir, 'mods')).some((x) => /optifine|iris|oculus/i.test(x))) return { note: '' }; } catch {}
-  if (inst.loader === 'forge') { try { await optifine(inst, cb, signal); return { note: 'OptiFine для вашей версии добавлен в моды.' }; } catch (e) { if (isCancel(e, signal)) throw e; return { note: `OptiFine автоматически скачать не удалось (${e.message}). Скачайте его на optifine.net и положите в mods.`, manual: 'https://optifine.net/downloads' }; } }
-  try { await install({ src: 'mr', id: 'iris', type: 'mod', mc: inst.mc, loader: inst.loader, deps: true }, inst.dir, cb, signal); return { note: 'OptiFine на этом загрузчике не работает, поэтому добавлен Iris (с зависимостями) — он запускает шейдеры.' }; } catch (e) { if (isCancel(e, signal)) throw e; return { note: 'Для запуска шейдеров нужен Iris или OptiFine, но подходящий мод скачать не удалось: ' + e.message }; }
+// OptiFine как мод для Forge работает только на старых версиях (до 1.12.2 включительно). Начиная с 1.13 он не запускается как обычный мод:
+// игра вылетает уже при загрузке. Поэтому на новых Forge/NeoForge вместо него ставятся Embeddium (быстрая отрисовка) и Oculus/Iris (шейдеры).
+const { vcmp: mcCmp } = require('./game')._t;
+const mcAtMost = (mc, max) => { const s = String(mc || ''); return /^\d+(\.\d+)+$/.test(s) && mcCmp(s, max) <= 0; };
+const mcAtLeast = (mc, min) => { const s = String(mc || ''); return /^\d+(\.\d+)+$/.test(s) && mcCmp(s, min) >= 0; };
+const optifineOk = (inst) => inst.loader === 'forge' && mcAtMost(inst.mc, '1.12.2');
+const isOptifineJar = (n) => /optifine/i.test(n) && /\.jar$/i.test(n);
+// старый OptiFine в модах новой сборки Forge/NeoForge: выключаем (переименовываем в .disabled), игра перестаёт вылетать; возвращает имена
+function disableBadOptifine(inst) {
+  const out = []; if (!['forge', 'neoforge'].includes(inst.loader) || optifineOk(inst)) return out;
+  const dir = path.join(inst.dir, 'mods'); let names = []; try { names = fs.readdirSync(dir); } catch { return out; }
+  for (const n of names) if (isOptifineJar(n)) { try { fs.renameSync(path.join(dir, n), path.join(dir, n + '.disabled')); out.push(n); } catch {} }
+  return out;
+}
+async function shaderSupport(inst, cb, signal) { // шейдеры без OptiFine/Iris/Oculus не работают
+  try { if (fs.readdirSync(path.join(inst.dir, 'mods')).some((x) => (isOptifineJar(x) && optifineOk(inst)) || /iris|oculus/i.test(x))) return { note: '' }; } catch {}
+  if (optifineOk(inst)) { try { await optifine(inst, cb, signal); return { note: 'OptiFine для вашей версии добавлен в моды.' }; } catch (e) { if (isCancel(e, signal)) throw e; return { note: `OptiFine автоматически скачать не удалось (${e.message}). Скачайте его на optifine.net и положите в mods.`, manual: 'https://optifine.net/downloads' }; } }
+  // Forge 1.13+ и NeoForge: шейдеры даёт Oculus (Forge до 1.20.1) или Iris (NeoForge/Fabric); Oculus требует Embeddium, он ставится как зависимость
+  const slug = inst.loader === 'forge' && mcAtMost(inst.mc, '1.20.1') ? 'oculus' : 'iris';
+  try { await install({ src: 'mr', id: slug, type: 'mod', mc: inst.mc, loader: inst.loader, deps: true }, inst.dir, cb, signal); return { note: `OptiFine на этой версии не работает, поэтому добавлен ${slug === 'oculus' ? 'Oculus' : 'Iris'} (с зависимостями) — он запускает шейдеры.` }; } catch (e) { if (isCancel(e, signal)) throw e; return { note: 'Для запуска шейдеров нужен Iris, Oculus или OptiFine, но подходящий мод скачать не удалось: ' + e.message }; }
 }
 // ---------- буст FPS ----------
-const BOOST = [['sodium', ['fabric']], ['lithium', ['fabric']], ['ferrite-core', ['fabric', 'forge', 'neoforge']], ['entityculling', ['fabric', 'forge', 'neoforge']], ['starlight', ['fabric']], ['optifine', ['forge']]];
+// [мод на Modrinth, загрузчики, условие по версии игры]; OptiFine — только Forge до 1.12.2
+const BOOST = [
+  ['sodium', ['fabric']], ['lithium', ['fabric']], ['ferrite-core', ['fabric', 'forge', 'neoforge']], ['entityculling', ['fabric', 'forge', 'neoforge']], ['starlight', ['fabric']],
+  ['embeddium', ['forge', 'neoforge'], (mc) => mcAtLeast(mc, '1.18.2')], ['rubidium', ['forge'], (mc) => mcAtLeast(mc, '1.16.5') && mcAtMost(mc, '1.17.1')],
+  ['modernfix', ['fabric', 'forge', 'neoforge'], (mc) => mcAtLeast(mc, '1.16.5')], ['optifine', ['forge'], (mc) => mcAtMost(mc, '1.12.2')],
+];
 async function boost(inst, cb = () => {}, signal) {
   const rep = { installed: [], warnings: [] };
-  for (const [slug, lds] of BOOST) { if (!lds.includes(inst.loader)) continue; if (signal?.aborted) throw new Error('cancelled');
+  const off = disableBadOptifine(inst); if (off.length) rep.warnings.push(`OptiFine (${off.join(', ')}) на ${inst.loader === 'neoforge' ? 'NeoForge' : 'Forge'} ${inst.mc} вызывает вылет игры, поэтому выключен (файл переименован в .disabled)`);
+  for (const [slug, lds, okMc] of BOOST) { if (!lds.includes(inst.loader) || (okMc && !okMc(inst.mc))) continue; if (signal?.aborted) throw new Error('cancelled');
     try { if (slug === 'optifine') { await optifine(inst, cb, signal); rep.installed.push('OptiFine'); continue; }
       const pv = await pickVersion(slug, { mc: inst.mc, loader: inst.loader, type: 'mod' }); if (!pv || !pv.exact) { rep.warnings.push(`${NICE[slug]}: нет версии для Minecraft ${inst.mc} (${inst.loader}), пропущен`); continue; }
       await install({ src: 'mr', id: slug, type: 'mod', mc: inst.mc, loader: inst.loader, deps: true }, inst.dir, cb, signal); rep.installed.push(NICE[slug]);
@@ -324,4 +338,4 @@ async function shareInstall(p, o, instances, cb = () => {}, signal) { // p — �
     return { inst: { id: inst.id, name: inst.name }, files: tasks.length, missing: missing.length };
   } catch (e) { try { instances.remove(inst.id); } catch {} throw e; } // отмена или сбой: недокачанную сборку не оставляем
 }
-module.exports = { setTestBase, searchLite, installBatch, installDeps, lookupMod, badRel, cleanKey, cfCheck, online, installedKeys, record, search, project, plan, install, installPack, shaderSupport, boost, optifine, extractWorld, pickVersion, resolve, flat, okHost, shareCollect, shareInstall, FOLDER, _t: { runJob, isCancel } };
+module.exports = { disableBadOptifine, optifineOk, setTestBase, searchLite, installBatch, installDeps, lookupMod, badRel, cleanKey, cfCheck, online, installedKeys, record, search, project, plan, install, installPack, shaderSupport, boost, optifine, extractWorld, pickVersion, resolve, flat, okHost, shareCollect, shareInstall, FOLDER, _t: { runJob, isCancel }, _int: { jpost, jget, MR, fileOf, projMeta, safeName, okHost } };

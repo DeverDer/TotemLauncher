@@ -1,17 +1,21 @@
 // Новости Minecraft для главной страницы.
-// Источник — официальные данные лаунчера Mojang (те же, что показывает оригинальный лаунчер):
+// Источники: официальные данные лаунчера Mojang (те же, что показывает оригинальный лаунчер) и RSS-ленты сайтов о Minecraft (см. news-feeds.js):
 //   /news.json            — новости с сайта minecraft.net (картинка, заголовок, текст, дата, ссылка)
 //   /v2/javaPatchNotes.json — списки изменений Java Edition (релизы и свежие снапшоты), подробный текст по contentPath
 // Все данные приводятся к одному виду, HTML очищается (оставляем только безопасные теги), картинки — только с известных хостов.
 // Перевод на русский (необязательный, настройка newsRu): заголовки/описания и текст новости отправляются в Google Translate;
 // если перевод не получился — остаётся оригинал. Переведённое кэшируется на диске.
 const crypto = require('crypto'), fs = require('fs'), path = require('path');
+const Feeds = require('./news-feeds');
 
 const BASE = 'https://launchercontent.mojang.com';
 const UA = { 'User-Agent': 'TotemLauncher', Accept: 'application/json,text/html,*/*' };
 const IMG_RE = /^(launchercontent\.mojang\.com|(www\.)?minecraft\.net|[\w-]+\.minecraft\.net)$/;
 const NID = /^n[0-9a-f]{12}$/;
 const MAX_ITEMS = 400, FIRST_PAGE = 15;
+// картинки из RSS-лент приходят с разных CDN: хосты, замеченные в проверенных (https, не IP) записях, разрешаются для показа в окне лаунчера
+const DYN = new Set();
+const imageHostAllowed = (h) => IMG_RE.test(h) || DYN.has(String(h).toLowerCase());
 
 // для автотестов и скриншотов: свой сервер вместо Mojang (только из исходников, только 127.0.0.1)
 const testBase = () => { const b = process.env.TOTEM_NEWS_BASE; return b && !process.env.TOTEM_PACKAGED && /^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(b) ? b : ''; };
@@ -26,13 +30,15 @@ const plain = (s) => decode(String(s ?? '').replace(/<[^>]*>/g, ' ')).replace(/\
 const sha = (s) => crypto.createHash('sha1').update(String(s)).digest('hex');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function create({ dir, log = () => {}, online = async () => true, translateOn = () => true, base, trUrl } = {}) {
+function create({ dir, log = () => {}, online = async () => true, translateOn = () => true, base, trUrl, feeds } = {}) {
   const TB = base === undefined ? testBase() : base;          // тестовый сервер (если задан)
   const ROOT = TB || BASE;
+  const FEEDS = (feeds !== undefined ? feeds : TB ? [] : Feeds.SOURCES); // в автотестах с подменой Mojang ленты сайтов не трогаем
   const TR_URL = trUrl || 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t';
-  const imgOk = (u) => { try { const x = new URL(u); if (TB && x.origin === new URL(TB).origin) return true; return x.protocol === 'https:' && !x.username && !x.password && !x.port && IMG_RE.test(x.hostname) && x.href.length < 800; } catch { return false; } };
+  const imgOk = (u) => { try { const x = new URL(u); if (TB && x.origin === new URL(TB).origin) return true; return x.protocol === 'https:' && !x.username && !x.password && !x.port && imageHostAllowed(x.hostname) && x.href.length < 800; } catch { return false; } };
+  const dynImg = (u, from) => { const h = Feeds.publicHttps(u, from); if (!h) return ''; const host = new URL(h).hostname.toLowerCase(); if (!DYN.has(host)) { if (DYN.size >= 300) return ''; DYN.add(host); } return h; };
   const absUrl = (u, from = ROOT) => { try { u = String(u || '').trim(); if (!u) return ''; if (TB && /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(u) && u.length < 400000) return u; const x = new URL(u, from.endsWith('/') ? from : from + '/'); return imgOk(x.href) ? x.href : ''; } catch { return ''; } };
-  const webOk = (u) => { try { const x = new URL(String(u)); if (TB && x.origin === new URL(TB).origin) return x.href; return x.protocol === 'https:' && /(^|\.)(minecraft\.net|mojang\.com)$/.test(x.hostname) && !x.username && !x.port ? x.href : ''; } catch { return ''; } };
+  const webOk = (u, hosts) => { try { const x = new URL(String(u)); if (TB && x.origin === new URL(TB).origin) return x.href; return x.protocol === 'https:' && (hosts || /(^|\.)(minecraft\.net|mojang\.com)$/).test(x.hostname) && !x.username && !x.port ? x.href : ''; } catch { return ''; } };
 
   // ---------- сеть ----------
   async function get(url, signal) {
@@ -81,7 +87,7 @@ function create({ dir, log = () => {}, online = async () => true, translateOn = 
 
   // ---------- очистка HTML ----------
   const TAGMAP = { h1: 'h3', h2: 'h3', h3: 'h4', h4: 'h4', h5: 'h4', h6: 'h4', p: 'p', div: 'p', section: 'p', article: 'p', ul: 'ul', ol: 'ol', li: 'li', strong: 'b', b: 'b', em: 'i', i: 'i', code: 'code', blockquote: 'blockquote', pre: 'pre' };
-  function sanitize(html) {
+  function sanitize(html, loose) { // loose — текст из RSS: картинки с любых проверенных https-адресов (хост запоминается)
     html = String(html || '').slice(0, 500000).replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style|iframe|object|svg|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, '');
     const toks = [], imgs = [], stack = [], re = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>|([^<]+)|</g;
     let m;
@@ -89,7 +95,7 @@ function create({ dir, log = () => {}, online = async () => true, translateOn = 
       if (m[4] !== undefined) { const t = decode(m[4]).replace(/\s+/g, ' '); if (t.trim()) toks.push({ x: t }); continue; }
       if (!m[2]) continue;
       const name = m[2].toLowerCase(), close = m[1] === '/';
-      if (name === 'img' && !close) { const s = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(m[3]), u = absUrl(decode(s ? s[1] ?? s[2] ?? s[3] ?? '' : '')); if (u && !imgs.includes(u)) imgs.push(u); continue; }
+      if (name === 'img' && !close) { const s = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(m[3]), raw = decode(s ? s[1] ?? s[2] ?? s[3] ?? '' : ''), u = absUrl(raw) || (loose ? dynImg(raw) : ''); if (u && !imgs.includes(u)) imgs.push(u); continue; }
       if (name === 'br' || name === 'hr') { if (!close) toks.push({ v: name }); continue; }
       const tag = TAGMAP[name]; if (!tag) continue;
       if (!close) { stack.push(tag); toks.push({ o: tag }); }
@@ -104,7 +110,7 @@ function create({ dir, log = () => {}, online = async () => true, translateOn = 
   // ---------- список ----------
   let items = [], byId = new Map(), listAt = 0, inflight = null;
   const bodyCache = new Map();
-  const mk = (key, o) => ({ id: 'n' + sha(key).slice(0, 12), images: [], url: '', desc: '', ...o });
+  const mk = (key, o) => ({ id: 'n' + sha(key).slice(0, 12), images: [], url: '', desc: '', site: '', ...o });
   const slug = (u) => { try { return new URL(u).pathname.replace(/\/+$/, '').split('/').pop().toLowerCase(); } catch { return ''; } };
 
   function fromNews(j) {
@@ -135,17 +141,36 @@ function create({ dir, log = () => {}, online = async () => true, translateOn = 
     const last = rel.reduce((m, x) => Math.max(m, x.date), 0); // снапшоты показываем только новее последнего релиза: старые — шум
     return [...rel, ...snap.filter((x) => x.date > last)];
   }
+  const tidy = (s) => String(s || '').replace(/\s*The (?:post|article) .{0,300}? appeared first on .{0,120}$/i, '').trim(); // хвост WordPress-лент: «The post … appeared first on …»
+  function fromFeed(src, xml) {
+    const out = [], now = Date.now(), maxAge = (src.days || 180) * 864e5;
+    for (const e of Feeds.parseFeed(xml, 60)) {
+      try {
+        const title = plain(e.title), date = e.date;
+        if (!title || !Number.isFinite(date) || date > now + 864e5 || now - date > maxAge || Feeds.SPAM.test(title)) continue;
+        const url = webOk(TB && String(e.link).startsWith(TB + '/') ? e.link : Feeds.publicHttps(e.link), src.hosts); if (!url) continue;
+        const desc = tidy(plain(e.summary || e.html)).slice(0, 500), img = e.image ? (absUrl(e.image) || dynImg(e.image, url)) : '';
+        out.push(mk('feed:' + src.id + ':' + url, { title, desc, date, tag: src.tag, site: src.site, src: 'feed', images: img ? [img] : [], url, _html: tidy(e.html || e.summary || '') }));
+        if (out.length >= (src.max || 20)) break;
+      } catch {}
+    }
+    return out;
+  }
   async function build() {
+    const feedP = Promise.allSettled(FEEDS.map(async (s) => fromFeed(s, await get(s.url, AbortSignal.timeout(9000)))));
     const [a, b] = await Promise.allSettled([getJson(ROOT + '/news.json'), getJson(ROOT + '/v2/javaPatchNotes.json')]);
     if (a.status === 'rejected') log('news.json: ' + a.reason?.message);
     if (b.status === 'rejected') log('javaPatchNotes: ' + b.reason?.message);
-    if (a.status === 'rejected' && b.status === 'rejected') throw a.reason;
-    let all = [...(a.status === 'fulfilled' ? fromNews(a.value) : []), ...(b.status === 'fulfilled' ? fromPatch(b.value) : [])];
+    const fr = await feedP; fr.forEach((r, i) => { if (r.status === 'rejected') log(`news feed ${FEEDS[i].id}: ${r.reason?.message}`); });
+    const feedItems = fr.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+    if (a.status === 'rejected' && b.status === 'rejected' && !feedItems.length) throw a.reason;
+    let all = [...(a.status === 'fulfilled' ? fromNews(a.value) : []), ...(b.status === 'fulfilled' ? fromPatch(b.value) : []), ...feedItems];
     // одна и та же статья может быть и новостью, и списком изменений: оставляем запись с подробным текстом
     const seen = new Map(); all = all.sort((x, y) => y.date - x.date).filter((x) => { const k = x.src === 'news' && x.url ? slug(x.url) : ''; if (k && seen.has(k)) return false; if (k) seen.set(k, 1); return true; });
-    return all.slice(0, MAX_ITEMS);
+    const seenUrl = new Set(); all = all.filter((x) => { if (!x.url) return true; if (seenUrl.has(x.url)) return false; seenUrl.add(x.url); return true; });
+    return Feeds.diversify(all).slice(0, MAX_ITEMS); // рубрики и сайты чередуются: не сплошные снапшоты
   }
-  const pub = (x) => ({ id: x.id, title: x.title, desc: x.desc, date: x.date, tag: x.tag, images: x.images, url: x.url });
+  const pub = (x) => ({ id: x.id, title: x.title, desc: x.desc, date: x.date, tag: x.tag, site: x.site || '', images: x.images, url: x.url });
 
   async function list(force) {
     if (!force && items.length && Date.now() - listAt < 60000) return { ok: true, items: items.map(pub), at: listAt };
@@ -200,6 +225,9 @@ function create({ dir, log = () => {}, online = async () => true, translateOn = 
       let toks = [], imgs = [];
       if (x.src === 'patch') {
         const b = await bodyOf(x); toks = JSON.parse(JSON.stringify(b.toks)); imgs = b.imgs; // копия: перевод меняет текст
+      } else if (x.src === 'feed') {
+        const s = sanitize(x._html, true); toks = s.toks; imgs = s.imgs;
+        if (!toks.some((k) => k.x !== undefined && k.x.trim().length > 20)) toks = x.desc ? [{ o: 'p' }, { x: x.desc }, { c: 'p' }] : [];
       } else {
         toks = plain(x._text) ? [{ o: 'p' }, { x: plain(x._text) }, { c: 'p' }] : [];
       }
@@ -215,4 +243,4 @@ function create({ dir, log = () => {}, online = async () => true, translateOn = 
 
   return { list, tr, item, imgs };
 }
-module.exports = { create, testBase, sanitizeHost: (h) => IMG_RE.test(h), NID, _t: { decode, plain, IMG_RE } };
+module.exports = { create, testBase, sanitizeHost: (h) => IMG_RE.test(h), imageHostAllowed, NID, _t: { decode, plain, IMG_RE, Feeds } };

@@ -1,7 +1,7 @@
 // Общие настройки игры: графику, управление, звук и т. п. (options.txt) настраиваешь один раз — они применяются во всех сборках и версиях.
 // После выхода из игры настройки запоминаются в общем файле, перед запуском любой сборки — подставляются в её options.txt.
 // Не общие (у каждой сборки свои): ресурс-паки, последний сервер, размер окна и служебные отметки. Старые версии (до 1.13) и новые хранят клавиши по-разному — для них два отдельных набора.
-const fs = require('fs'), path = require('path');
+const fs = require('fs'), path = require('path'), Safe = require('./safefile');
 const SKIP = new Set(['version', 'resourcePacks', 'incompatibleResourcePacks', 'lastServer', 'fullscreen', 'fullscreenResolution', 'overrideWidth', 'overrideHeight', 'tutorialStep', 'joinedFirstServer', 'onboardAccessibility', 'skipMultiplayerWarning', 'hideServerAddress']);
 const KEY_RX = /^[A-Za-z0-9_.\-]{1,100}$/, MAX_KEYS = 1500, MAX_VAL = 1000;
 const family = (mc) => { const m = /^1\.(\d+)/.exec(String(mc)); return m && +m[1] < 13 ? 'legacy' : 'modern'; };
@@ -24,7 +24,7 @@ function pull(gameDir, mc, dataDir) {
   for (const [k, v] of m.keys) if (!seen.has(k)) out.push(k + ':' + v);
   if (!cur && m.version && m.mc && cmp(m.mc, mc) <= 0) out.unshift('version:' + m.version); // у новой сборки версия данных — только если настройки записаны не более новой игрой
   const next = out.join('\n') + '\n'; if (next === cur) return false;
-  fs.mkdirSync(gameDir, { recursive: true }); fs.writeFileSync(op, next); return true;
+  Safe.writeIfChanged(op, next, { backup: true }); return true; // атомарно, с копией options.txt.totem-bak перед первым изменением
 }
 // после выхода из игры: запомнить настройки этой сборки как общие
 function push(gameDir, mc, dataDir) {
@@ -32,7 +32,7 @@ function push(gameDir, mc, dataDir) {
   const f = parse(txt); if (!f.size) return false; const old = load(dataDir, mc), keys = old ? new Map(old.keys) : new Map();
   for (const [k, v] of f) if (KEY_RX.test(k) && !SKIP.has(k) && v.length <= MAX_VAL && !/[\u0000-\u001f]/.test(v) && (keys.has(k) || keys.size < MAX_KEYS)) keys.set(k, v);
   const ver = f.get('version'), rec = { mc: String(mc), version: /^\d{1,9}$/.test(String(ver || '')) ? ver : '', keys: Object.fromEntries(keys) };
-  const p = file(dataDir, mc), tmp = p + '.tmp'; fs.mkdirSync(dataDir, { recursive: true }); fs.writeFileSync(tmp, JSON.stringify(rec)); fs.renameSync(tmp, p); return true;
+  Safe.writeIfChanged(file(dataDir, mc), JSON.stringify(rec)); return true; // общий файл не переписывается, если ничего не изменилось
 }
 const mcOf = (inst, id) => inst?.mc || (/\b1\.\d+(?:\.\d+)?\b/.exec(String(id)) || [])[0] || String(id || '');
 module.exports = { pull, push, family, mcOf, SKIP };

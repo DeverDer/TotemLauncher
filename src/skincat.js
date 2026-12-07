@@ -3,11 +3,12 @@
 //   GET  {api}/skins                → { skins: [{ id, name, author, created, downloads, model, desc }] }
 //   GET  {api}/skins/{id}.png       → PNG 64×64
 //   POST {api}/skins/{id}/download  → { downloads } (счётчик скачиваний на сервере)
-// Если свой сервер не задан, каталог берётся с сайта craftdex.net (открытый JSON без ключей): список — /skins/trending.json и /skins/tag/{тег}.json,
+// Если свой сервер не задан, каталог собирается из двух источников: сайта craftdex.net (открытый JSON без ключей) и скинов известных игроков с серверов Mojang (skincat-mojang.js).
+// Сайт craftdex.net: список — /skins/trending.json и /skins/tag/{тег}.json,
 // сам скин (PNG в base64) — /skins/{id}.json. Информация (автор, дата создания, сколько игроков носят, просмотры) — с сайта; встроенных скинов больше нет.
 // Всё, что приходит с сервера, — недоверенные данные: id по маске, строки обрезаются, PNG проверяется как у обычных скинов.
 const fs = require('fs'), path = require('path');
-const Skins = require('./skins');
+const Skins = require('./skins'), Mojang = require('./skincat-mojang');
 
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 const SITE = 'https://craftdex.net', LIST_TTL = 15 * 60 * 1000; // сайт просит кэшировать ответы — свежий список держим 15 минут
@@ -42,6 +43,9 @@ function create({ dir, skins, api, test = true, log = () => {} } = {}) {
   let mem = null, memT = 0; // последний полученный список и время его получения
   const remote = !!ROOT; // true — свой сервер каталога (skinsApi), false — сайт craftdex.net
   const SB = siteBase();
+  const mjBase = process.env.TOTEM_MOJANG_BASE && !process.env.TOTEM_PACKAGED && /^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(process.env.TOTEM_MOJANG_BASE) ? process.env.TOTEM_MOJANG_BASE : '';
+  const MJ = !remote && (!process.env.TOTEM_CRAFTDEX_BASE || mjBase) ? Mojang.create({ dir, base: mjBase, log }) : null; // в автотестах с поддельным сайтом настоящие серверы Mojang не трогаем
+  const mjModels = path.join(cacheDir, 'mj-models.json');
 
   async function http(url, { method = 'GET', max, timeout = 15000, signal, follow = false } = {}) {
     const r = await fetch(url, { method, headers: UA, redirect: follow ? 'follow' : 'error', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout) });
@@ -59,7 +63,7 @@ function create({ dir, skins, api, test = true, log = () => {} } = {}) {
 
   // ---------- сайт craftdex.net ----------
   const siteJson = async (p) => JSON.parse((await retry(() => http(SB + p, { max: MAX_JSON, timeout: 12000, follow: true }))).toString('utf8'));
-  async function siteList() {
+  async function craftList() {
     const got = new Map(); let ok = 0, i = 0;
     await Promise.all(Array.from({ length: 5 }, async () => { while (i < TAGS.length) { const [tag, ru] = TAGS[i++];
       try { const arr = await siteJson(tag === 'trending' ? '/skins/trending.json' : `/skins/tag/${tag}.json`); if (!Array.isArray(arr)) continue; ok++;
@@ -72,6 +76,16 @@ function create({ dir, skins, api, test = true, log = () => {} } = {}) {
       desc: `Категории: ${[...tags].join(', ')}. Источник — craftdex.net.` }; });
     return normalize(raw);
   }
+  async function mojangEntries() {
+    return normalize((await MJ.list(false)).map((p) => ({ id: MJ.ID(p.uuid), site: true, name: p.name, author: p.name, created: '', downloads: 0, views: 0, model: 'classic', desc: `Скин игрока ${p.name} с официальных серверов Mojang.` })));
+  }
+  async function siteList() { // оба источника независимы: работает хотя бы один - каталог есть
+    const [a, b] = await Promise.allSettled([craftList(), MJ ? mojangEntries() : Promise.resolve([])]);
+    const A = a.status === 'fulfilled' ? a.value : [], B = b.status === 'fulfilled' ? b.value : [];
+    if (a.status === 'rejected') log('skincat: craftdex: ' + a.reason?.message); if (b.status === 'rejected') log('skincat: mojang: ' + b.reason?.message);
+    if (!A.length && !B.length) throw a.status === 'rejected' ? a.reason : new Error('пусто');
+    return [...A, ...B];
+  }
   const withCounts = (arr) => { const c = counts(); return arr.map((s) => ({ ...s, downloads: s.downloads + (c[s.id] | 0) })); };
   async function list(force) {
     if (!remote) {
@@ -82,7 +96,7 @@ function create({ dir, skins, api, test = true, log = () => {} } = {}) {
       try { mem = await siteList(); memT = Date.now(); try { writeAtomic(listFile, JSON.stringify({ site: true, t: memT, skins: mem })); } catch {} return { ok: true, skins: withCounts(mem), got: gotMap(), source: 'site' }; }
       catch (e) { log('skincat: список с сайта не получен: ' + e.message);
         if (disk && disk.site && Array.isArray(disk.skins) && disk.skins.length) { mem = normalize(disk.skins); return { ok: true, skins: withCounts(mem), got: gotMap(), source: 'site', stale: true }; }
-        return { ok: false, error: 'Не удалось загрузить каталог с сайта craftdex.net. Проверьте подключение к интернету.' }; }
+        return { ok: false, error: 'Не удалось загрузить каталог скинов (craftdex.net и серверы Mojang). Проверьте подключение к интернету.' }; }
     }
     if (mem && !force) return { ok: true, skins: mem, got: gotMap(), source: 'remote' };
     try {
@@ -104,6 +118,7 @@ function create({ dir, skins, api, test = true, log = () => {} } = {}) {
     try { const b = fs.readFileSync(f); Skins.check(b); return b; } catch {}
     let b;
     if (remote) b = await retry(() => http(`${ROOT}/skins/${id}.png`, { max: MAX_PNG }));
+    else if (MJ && /^mj_/.test(id)) { const r = await MJ.png(id); b = r.buf; Skins.check(b); try { const m = readJson(mjModels, {}); m[id] = r.model; writeAtomic(mjModels, JSON.stringify(m)); } catch {} }
     else { const j = await siteJson(`/skins/${id}.json`); if (typeof j?.texture !== 'string' || j.texture.length > 1.4e6) throw new Error('У скина нет картинки'); b = Buffer.from(j.texture, 'base64'); } // сайт отдаёт PNG в поле texture (base64)
     Skins.check(b); try { writeAtomic(f, b); } catch {} return b;
   }
@@ -120,7 +135,7 @@ function create({ dir, skins, api, test = true, log = () => {} } = {}) {
     const e = (mem || []).find((s) => s.id === id); if (!e) throw new Error('Скин не найден в каталоге');
     const have = gotMap()[id]; if (have && skins.all().some((s) => s.id === have)) return { already: true, localId: have, downloads: e.downloads };
     const b = await pngBuf(id);
-    const entry = skins.put({ name: e.name, model: e.model, data: b.toString('base64'), from: id });
+    const entry = skins.put({ name: e.name, model: readJson(mjModels, {})[id] || e.model, data: b.toString('base64'), from: id });
     let n = e.downloads + 1;
     if (remote) { try { const j = JSON.parse((await http(`${ROOT}/skins/${id}/download`, { method: 'POST', max: 4096, timeout: 8000 })).toString('utf8')); if (Number.isFinite(+j.downloads) && +j.downloads >= 0) n = Math.floor(+j.downloads); } catch (er) { log('skincat: счётчик не обновлён: ' + er.message); } }
     else { const c = counts(); c[id] = (c[id] | 0) + 1; try { writeAtomic(cntFile, JSON.stringify(c)); } catch {} n = e.downloads + c[id]; } // на сайте счётчика скачиваний нет — к «носят игроков» добавляем скачивания из этого лаунчера

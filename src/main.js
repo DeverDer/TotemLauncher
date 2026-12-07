@@ -15,7 +15,7 @@ function hardenSession() {
   const ses = session.defaultSession;
   ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false)); ses.setPermissionCheckHandler(() => false);
   ses.webRequest.onBeforeRequest((d, cb) => {
-    try { const u = new URL(d.url); if (['file:', 'data:', 'blob:', 'devtools:', 'chrome-extension:'].includes(u.protocol) || (u.protocol === 'https:' && d.resourceType === 'image' && IMG_HOSTS.test(u.hostname))) return cb({}); } catch {}
+    try { const u = new URL(d.url); if (['file:', 'data:', 'blob:', 'devtools:', 'chrome-extension:'].includes(u.protocol) || (u.protocol === 'https:' && d.resourceType === 'image' && (IMG_HOSTS.test(u.hostname) || News.imageHostAllowed(u.hostname)))) return cb({}); } catch {}
     cb({ cancel: true });
   });
 }
@@ -41,6 +41,8 @@ process.on('uncaughtException', (e) => log('uncaughtException: ' + (e.stack || e
 process.on('unhandledRejection', (e) => log('unhandledRejection: ' + (e?.stack || e)));
 let setupWin = null, loadWin = null, mainWin = null, run = 0, quitting = false;
 let uiReadyFlag = false, uiReadyRes = null; // главное окно сообщает ui:ready, когда нарисован 3D-персонаж и загружены данные
+// живые значения изменяемых переменных для модулей src/ipc/*.js (они не могут читать let из этого файла напрямую)
+const G = { get mainWin() { return mainWin; }, get loadWin() { return loadWin; }, get setupWin() { return setupWin; }, get quitting() { return quitting; } };
 ipcMain.on('ui:ready', (e) => { if (mainWin && !mainWin.isDestroyed() && e.sender === mainWin.webContents) { uiReadyFlag = true; uiReadyRes?.(); } });
 
 function makeWin(w, h, file, opts = {}) {
@@ -48,7 +50,7 @@ function makeWin(w, h, file, opts = {}) {
   w = Math.min(w, wa.width); h = Math.min(h, wa.height);
   const win = new BrowserWindow({ width: w, height: h, x: Math.round(wa.x + (wa.width - w) / 2), y: Math.round(wa.y + (wa.height - h) / 2),
     icon: path.join(__dirname, 'ui', 'assets', 'app-icon.png'), frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, show: false, resizable: false,
-    webPreferences: { backgroundThrottling: !opts.main, preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, spellcheck: false } });
+    webPreferences: { backgroundThrottling: true, preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, spellcheck: false } });
   lockWeb(win.webContents); win.loadFile(path.join(__dirname, 'ui', file));
   return win;
 }
@@ -79,10 +81,19 @@ ipcMain.handle('setup:run', (_e, { shortcut }) => {
   return { ok: true };
 });
 
+// WINTER:begin  (новогоднее оформление; удаляется командой `node tools/remove-winter.js`, см. DEV_NOTES.md)
+const WINTER_ID = 'ny2027';
+const WINTER_DEFAULTS = { bgHome: 'winter', themeHue: 355, themeSat: 1, winterDecor: true, winterSnow: true };
+function winterMigrate() { // один раз за сезон: новогодний фон и красная тема всем; прежние значения запоминаются в winterPrev
+  const s = readSettings(); if (s.winterSeason === WINTER_ID) return;
+  const prev = { bgHome: s.bgHome || 'portal', themeHue: s.themeHue ?? 272, themeSat: s.themeSat ?? 1 };
+  writeSettings({ ...s, winterPrev: prev, winterSeason: WINTER_ID, ...WINTER_DEFAULTS });
+}
+// WINTER:end
 // Real startup stages; progress = completed stages / total
 const stages = [
   ['Инициализация ресурсов интерфейса', async () => { for (const f of ['main.html', 'app.css', 'app.js', 'preload.js']) fs.accessSync(path.join(f === 'preload.js' ? __dirname : path.join(__dirname, 'ui'), f)); }],
-  ['Загрузка настроек', async () => { const s = readSettings(); if (s.setupDone !== true) throw new Error('Первоначальная настройка не завершена'); }],
+  ['Загрузка настроек', async () => { winterMigrate(); /* WINTER */ const s = readSettings(); if (s.setupDone !== true) throw new Error('Первоначальная настройка не завершена'); }],
   ['Проверка папок лаунчера', async () => { for (const d of ['minecraft', 'logs', 'skins']) fs.mkdirSync(path.join(dataDir(), d), { recursive: true }); }],
   ['Проверка доступа к данным', async () => { const t = path.join(dataDir(), '.rw'); fs.writeFileSync(t, '1'); fs.unlinkSync(t); }],
   ['Подготовка основного окна', () => new Promise((res, rej) => {
@@ -92,6 +103,10 @@ const stages = [
       mainWin.webContents.once('did-fail-load', (_e, c, d) => rej(new Error('UI: ' + d)));
       mainWin.on('closed', () => { mainWin = null; if (!quitting) app.quit(); });
       mainWin.on('restore', () => { try { mainWin.webContents.send('win:restored'); } catch {} });
+      // простой: свёрнуто/скрыто или идёт игра и окно лаунчера не в фокусе - интерфейс перестаёт рисовать 3D-скин и анимации (меньше нагрузка на видеокарту и память во время игры)
+      const idleNow = () => { try { return !!mainWin && (mainWin.isMinimized() || !mainWin.isVisible() || (!!game.active && !mainWin.isFocused())); } catch { return false; } };
+      let lastIdle = null; const pushIdle = () => { const v = idleNow(); if (v === lastIdle) return; lastIdle = v; try { mainWin?.webContents.send('ui:idle', v); } catch {} };
+      for (const ev of ['minimize', 'restore', 'show', 'hide', 'blur', 'focus']) mainWin.on(ev, pushIdle); setInterval(pushIdle, 2000).unref(); // game.active меняется без событий окна
   })],
   // экран загрузки остаётся, пока в главном окне не появится 3D-персонаж и не загрузятся списки (раньше окно показывалось пустым, и всё догружалось на глазах)
   ['Загрузка персонажа и интерфейса', () => new Promise((res) => {
@@ -167,7 +182,9 @@ const Game = require('./game');
 const MS_LOCKED = true; // вход через Microsoft временно закрыт (код в auth.js сохранён)
 const maxRamMb = () => Math.max(2048, Math.floor(require('os').totalmem() / 1048576) - 1024); // ОЗУ компьютера минус 1 ГБ системе
 const curAcc = (s) => (s.accounts || []).find((a) => a.id === s.account) || null;
-const defaults = () => { const s = readSettings(); return { ram: Math.min(4096, maxRamMb()), javaPath: '', anim: true, fullscreen: false, openAtLogin: false, minimizeOnPlay: false, jvmArgs: '', gameArgs: '', width: 0, height: 0, skinInGame: true, sharedOptions: true, bgHome: 'portal', themeHue: 272, themeSat: 1, bgBlur: false, bgBright: 100, notify: true, hoverFx: true, transFx: true, showAfterExit: true, playAura: true, skinCols: 4, newsRu: true, newsHide: false, newsW: 0, newsH: 0, ...s, playerName: curAcc(s)?.name || 'Player', maxRam: maxRamMb(), skinInGame: s.skinInGame !== false && curAcc(s)?.type !== 'ely', curseforgeKey: s.curseforgeKey || '' }; };
+const defaults = () => { const s = readSettings(); return { ram: Math.min(4096, maxRamMb()), javaPath: '', anim: true, fullscreen: false, openAtLogin: false, minimizeOnPlay: false, jvmArgs: '', gameArgs: '', width: 0, height: 0, skinInGame: true, sharedOptions: true, bgHome: 'portal', themeHue: 272, themeSat: 1,
+    ...WINTER_DEFAULTS, // WINTER
+    appVersion: app.getVersion(), bgBlur: false, bgBright: 100, notify: true, hoverFx: true, transFx: true, showAfterExit: true, playAura: true, modUpdCheck: true, skinCols: 4, newsRu: true, newsHide: false, newsW: 0, newsH: 0, ...s, playerName: curAcc(s)?.name || 'Player', maxRam: maxRamMb(), skinInGame: s.skinInGame !== false && curAcc(s)?.type !== 'ely', curseforgeKey: s.curseforgeKey || '' }; };
 let lastDiag = null, wasPlaying = false, sessionStart = 0, lastTick = 0, playTimer = null;
 const addPlay = () => { if (!lastTick) return; const now = Date.now(), sec = Math.round((now - lastTick) / 1000); lastTick = now; if (sec > 0) { const s = readSettings(); writeSettings({ ...s, playSeconds: (s.playSeconds || 0) + sec }); } }; // время в игре копится, пока открыт Minecraft
 const Auth = require('./auth'), { safeStorage } = require('electron');
@@ -206,15 +223,6 @@ ipcMain.on('game:play', (_e, sel) => {
   if (sel?.k === 'i') { const i = instances.get(String(sel.id)); if (i) game.start(i.mc, true, { ...i, dir: instances.dir(i) }); }
   else if (sel?.k === 'v' && VID.test(String(sel.id))) game.start(String(sel.id), true);
 });
-ipcMain.handle('inst:list', () => instances.all());
-ipcMain.handle('inst:create', async (_e, o) => { try { o = { name: String(o?.name ?? ''), mc: String(o?.mc ?? ''), loader: String(o?.loader ?? '') }; if (!VID.test(o.mc)) throw new Error('Неверная версия Minecraft'); if (o.loader !== 'vanilla') o.loaderVersion = await Game.loaderLatest(String(o.loader), String(o.mc)); return { ok: true, inst: instances.create(o) }; } catch (e) { return { ok: false, error: e.message }; } });
-ipcMain.handle('inst:copy', (_e, id) => (game.active ? { ok: false, error: 'Идёт игра' } : wrap(() => instances.copy(String(id)))));
-ipcMain.handle('inst:remove', (_e, id) => (game.active ? { ok: false, error: 'Идёт загрузка или игра' } : wrap(() => instances.remove(String(id)))));
-ipcMain.on('inst:open', (_e, id, kind) => wrap(() => shell.openPath(instances.folder(instances.need(String(id)), kind))));
-ipcMain.handle('files:list', async (_e, id, kind) => { try { return await instances.listAsync(String(id), kind); } catch { return []; } }); // без блокировки интерфейса: в сборке может быть 300+ модов
-ipcMain.handle('inst:stats', (_e, id) => { try { return { ok: true, ...instances.stats(String(id)) }; } catch (e) { return { ok: false, error: e.message }; } });
-ipcMain.handle('inst:rename', (_e, id, name) => wrap(() => instances.rename(String(id), name)));
-ipcMain.handle('inst:fav', (_e, id, v) => wrap(() => instances.setFav(String(id), !!v)));
 // ---------- диагностика и журнал ошибок ----------
 const Diagnose = require('./diagnose'), ErrLog = require('./errlog'), errlog = new ErrLog(path.join(dataDir(), 'errors.json'));
 ipcMain.handle('inst:check', async (_e, id) => { try { const i = instInfo(id), rows = await instances.listAsync(i.id, 'mods'); return { ok: true, count: rows.filter((r) => r.enabled).length, findings: Diagnose.analyzeStatic(rows, i, { ram: defaults().ram }) }; } catch (e) { return { ok: false, error: e.message }; } });
@@ -232,27 +240,6 @@ game.onFail = async (info) => { // игра завершилась с ошибк
   const top = findings.find((f) => f.level === 'error') || findings[0], rec = errlog.add({ kind: 'launch', title: top ? top.title : 'Игра завершилась с ошибкой', message: `Код завершения ${info.code}. ${info.why || ''}`.trim(), build: inst ? { id: inst.id, name: inst.name, mc: inst.mc, loader: inst.loader } : { id: '', name: info.label || info.id, mc: info.id, loader: 'vanilla' }, findings, raw: text });
   mainWin?.webContents.send('err:new', rec);
 };
-ipcMain.handle('files:add', async (_e, id, kind, paths, o = {}) => {
-  if (!Array.isArray(paths) || !paths.length) { // диалог выбора: для ресурс-паков и шейдеров — .zip (папку выбирают отдельной кнопкой)
-    const flt = kind === 'mods' ? [{ name: 'Моды (.jar)', extensions: ['jar'] }] : [{ name: 'Архивы (.zip)', extensions: ['zip'] }];
-    const r = await dialog.showOpenDialog(mainWin, o.dirMode ? { properties: ['openDirectory', 'multiSelections'] } : { properties: ['openFile', 'multiSelections'], filters: flt }); if (r.canceled) return { ok: true }; paths = r.filePaths; }
-  paths = paths.map(String);
-  if (kind === 'shaderpacks' && instances.get(String(id))?.loader === 'vanilla') return { ok: false, error: 'В сборке Vanilla шейдеры не работают: нужен Iris или OptiFine.' };
-  if (kind === 'mods' && instances.get(String(id))?.loader === 'vanilla') { const need = instances.neededLoader(paths); if (need) return { ok: true, needLoader: need, paths }; }
-  if (!o.force) { try { const bad = instances.checkCompat(String(id), kind, paths); if (bad.length) return { ok: true, incompat: bad, paths }; } catch {} } // версия не подходит — сначала ошибка
-  return wrap(() => instances.add(String(id), kind, paths));
-});
-ipcMain.handle('files:remove', (_e, id, kind, name) => wrap(() => { if (kind === 'mods') { try { instances.snapshot(String(id), 'Перед удалением ' + String(name).slice(0, 30)); } catch {} } instances.removeFile(String(id), kind, String(name)); }));
-ipcMain.handle('files:archive', (_e, id, n) => wrap(() => instances.archive(String(id), String(n))));
-ipcMain.handle('files:unarchive', (_e, id, n) => wrap(() => instances.unarchive(String(id), String(n))));
-ipcMain.handle('inst:snap', (_e, id, label) => wrap(() => instances.snapshot(String(id), String(label))));
-ipcMain.handle('inst:snaps', (_e, id) => { try { return instances.snapshots(String(id)); } catch { return []; } });
-ipcMain.handle('inst:restore', (_e, id, sid) => (game.active ? { ok: false, error: 'Идёт загрузка или игра' } : wrap(() => instances.restore(String(id), String(sid)))));
-ipcMain.handle('inst:snapdel', (_e, id, sid) => wrap(() => instances.delSnapshot(String(id), String(sid))));
-ipcMain.handle('files:toggle', (_e, id, name) => wrap(() => instances.toggle(String(id), String(name))));
-ipcMain.on('game:install', (_e, id) => { if (VID.test(String(id))) game.start(String(id), false); });
-ipcMain.on('game:cancel', () => { Game.setPaused(false); game.cancel(); });
-ipcMain.on('game:stop', () => game.stop());
 // ---------- дополнительные окна игры ----------
 ipcMain.handle('win:info', () => ({ ...game.ramInfo(), wins: game.list(), skinOn: readSettings().skinInGame !== false }));
 ipcMain.on('win:stop', (_e, id) => { game.stopWin(String(id)); });
@@ -271,98 +258,6 @@ ipcMain.handle('win:open', (_e, o) => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 ipcMain.handle('game:installed', () => game.installed());
-// свой фон: один файл в <данные>/backgrounds (png/jpg/webp), копия выбранного пользователем изображения
-const bgDir = () => path.join(dataDir(), 'backgrounds');
-const bgFile = () => { try { const f = fs.readdirSync(bgDir()).find((n) => /^custom\.(png|jpg)$/.test(n)); return f ? path.join(bgDir(), f) : null; } catch { return null; } };
-const bgUrl = () => { const f = bgFile(); if (!f) return ''; try { return pathToFileURL(f).href + '?v=' + Math.round(fs.statSync(f).mtimeMs); } catch { return ''; } };
-ipcMain.handle('settings:get', () => ({ ...defaults(), bgCustomUrl: bgUrl() }));
-ipcMain.handle('bg:pick', async () => {
-  try {
-    const r = await dialog.showOpenDialog(mainWin, { title: 'Свой фон', filters: [{ name: 'Изображения', extensions: ['png', 'jpg', 'jpeg', 'webp'] }], properties: ['openFile'] }); if (r.canceled || !r.filePaths[0]) return { ok: false, cancelled: true };
-    const src = r.filePaths[0], st = fs.statSync(src); if (!st.isFile() || st.size > 30 * 1048576) throw new Error('Файл слишком большой (до 30 МБ)');
-    const head = Buffer.alloc(12); const fd = fs.openSync(src, 'r'); try { fs.readSync(fd, head, 0, 12, 0); } finally { fs.closeSync(fd); }
-    const png = head.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])), jpg = head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff, webp = head.subarray(0, 4).toString('latin1') === 'RIFF' && head.subarray(8, 12).toString('latin1') === 'WEBP';
-    if (!png && !jpg && !webp) throw new Error('Это не изображение PNG, JPG или WEBP');
-    let img = nativeImage.createFromPath(src); if (img.isEmpty()) throw new Error('Не удалось открыть изображение');
-    const sz = img.getSize(); if (sz.width < 320 || sz.height < 180) throw new Error('Изображение слишком маленькое (от 320×180)');
-    if (sz.width > 2560) img = img.resize({ width: 2560, quality: 'best' }); // огромные картинки уменьшаем: меньше памяти и быстрее
-    fs.mkdirSync(bgDir(), { recursive: true }); for (const n of fs.readdirSync(bgDir())) if (/^custom\./.test(n)) try { fs.unlinkSync(path.join(bgDir(), n)); } catch {}
-    const ext = png ? 'png' : 'jpg', out = path.join(bgDir(), 'custom.' + ext); fs.writeFileSync(out, png ? img.toPNG() : img.toJPEG(92));
-    writeSettings({ ...readSettings(), bgHome: 'custom' }); return { ok: true, url: bgUrl() };
-  } catch (e) { return { ok: false, error: e.message }; }
-});
-ipcMain.handle('bg:clear', () => { try { if (fs.existsSync(bgDir())) for (const n of fs.readdirSync(bgDir())) if (/^custom\./.test(n)) fs.unlinkSync(path.join(bgDir(), n)); const w = readSettings(); if (w.bgHome === 'custom') writeSettings({ ...w, bgHome: 'portal' }); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } });
-ipcMain.handle('settings:set', (_e, p) => {
-  if (!p || typeof p !== 'object' || Array.isArray(p)) return { ok: false, error: 'Неверные настройки' };
-  const c = {}, maxRam = maxRamMb();
-  if ('ram' in p) { const r = Math.round(+p.ram); if (!(r >= 1024 && r <= maxRam)) return { ok: false, error: `Память: от 1024 до ${maxRam} МБ` }; c.ram = r; }
-  if ('javaPath' in p) { const jp = p.javaPath; if (jp) { if (typeof jp !== 'string' || jp.length > 400 || !path.isAbsolute(jp) || !/^javaw?(\.exe)?$/i.test(path.basename(jp))) return { ok: false, error: 'Укажите файл java.exe или javaw.exe' }; let st; try { st = fs.statSync(jp); } catch {} if (!st?.isFile()) return { ok: false, error: 'Файл Java не найден' }; } c.javaPath = jp || ''; } // запуск произвольных программ через «путь к Java» запрещён
-  for (const k of ['jvmArgs', 'gameArgs']) if (k in p) { if (typeof p[k] !== 'string' || p[k].length > 500 || /[\r\n]/.test(p[k])) return { ok: false, error: k + ': одна строка, до 500 символов' }; const bad = k === 'jvmArgs' ? Game.badJvm(p[k]) : ''; if (bad) return { ok: false, error: `Аргумент ${bad} запрещён: он позволяет подключать чужой код к игре` }; c[k] = p[k].trim(); }
-  for (const k of ['width', 'height']) if (k in p) { const v = Math.round(+p[k] || 0); if (v && (v < 320 || v > 7680)) return { ok: false, error: 'Размер окна: 320–7680 или пусто' }; c[k] = v; }
-  if ('curseforgeKey' in p) { const k = typeof p.curseforgeKey === 'string' ? require('./catalog').cleanKey(p.curseforgeKey) : null; if (k === null || !/^[\w$./+=-]{0,128}$/.test(k)) return { ok: false, error: 'Ключ CurseForge выглядит неверно: в нём лишние символы' }; c.curseforgeKey = k; }
-  if ('bgHome' in p) { if (!['portal', 'village', 'cave', 'cabin', 'fireplace', 'sunset'].includes(p.bgHome) && !(p.bgHome === 'custom' && bgFile())) return { ok: false, error: 'Неизвестный фон' }; c.bgHome = p.bgHome; }
-  if ('skinCols' in p) { const n = Math.round(+p.skinCols); if (!(n >= 2 && n <= 8)) return { ok: false, error: 'Скинов в ряд: от 2 до 8' }; c.skinCols = n; }
-  if ('bgBright' in p) { const b = Math.round(+p.bgBright); if (!(b >= 30 && b <= 130)) return { ok: false, error: 'Яркость фона: 30–130 %' }; c.bgBright = b; }
-  if ('themeSat' in p) { const v = Number(p.themeSat); if (!Number.isFinite(v) || v < 0 || v > 1) return { ok: false, error: 'Неверный цвет темы' }; c.themeSat = Math.round(v * 100) / 100; }
-  if ('themeHue' in p) { const h = Number(p.themeHue); if (!Number.isFinite(h) || h < 0 || h > 360) return { ok: false, error: 'Неверный цвет темы' }; c.themeHue = Math.round(h) % 360; }
-  for (const k of ['fullscreen', 'anim', 'openAtLogin', 'minimizeOnPlay', 'showAfterExit', 'skinInGame', 'sharedOptions', 'bgBlur', 'notify', 'hoverFx', 'transFx', 'playAura', 'newsRu', 'newsHide']) if (k in p) c[k] = !!p[k];
-  for (const [k, lo, hi] of [['newsW', 300, 3000], ['newsH', 200, 3000]]) if (k in p) { const v = Math.round(+p[k] || 0); if (v && (v < lo || v > hi)) return { ok: false, error: 'Неверный размер окна новостей' }; c[k] = v; } // 0 = размер по умолчанию
-  if ('msClientId' in p) { if (p.msClientId && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(p.msClientId)) return { ok: false, error: 'Client ID должен быть GUID' }; c.msClientId = p.msClientId; }
-  if ('currentSkin' in p) { if (p.currentSkin && p.currentSkin !== 'steve' && !/^[0-9a-f]{12}$/.test(p.currentSkin)) return { ok: false, error: 'Неверный скин' }; c.currentSkin = p.currentSkin; }
-  if ('catPrefs' in p) { const q = p.catPrefs || {}; // последний выбор в каталоге: тип, версия, загрузчик, сортировка, сборка
-    const ok = (!q.type || CAT_TYPES.includes(q.type)) && (!q.mc || VID.test(String(q.mc))) && (!q.loader || CAT_LOADERS.includes(q.loader)) && (!q.sort || ['pop', 'new'].includes(q.sort)) && (!q.inst || /^[0-9a-f]{12}$/.test(String(q.inst)));
-    if (!ok) return { ok: false, error: 'Неверные настройки каталога' }; c.catPrefs = { type: q.type || 'mod', mc: q.mc || '', loader: q.loader || '', sort: q.sort || 'pop', inst: q.inst || '' }; }
-  if ('selected' in p) { const v = String(p.selected); if (v.length > 80) return { ok: false, error: 'Неверный выбор' }; c.selected = v; }
-  writeSettings({ ...readSettings(), ...c });
-  if ('openAtLogin' in c) app.setLoginItemSettings({ openAtLogin: c.openAtLogin, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath });
-  return { ok: true };
-});
-let loginAc = null;
-ipcMain.handle('auth:status', () => (MS_LOCKED ? { loggedIn: false, locked: true } : auth.status()));
-ipcMain.handle('auth:login', async () => {
-  if (MS_LOCKED) return { ok: false, error: 'Вход через Microsoft временно закрыт' };
-  const cid = defaults().msClientId;
-  if (!cid) return { ok: false, error: 'Укажите Application (client) ID вашего приложения Azure' };
-  if (loginAc) return { ok: false, error: 'Вход уже выполняется' };
-  loginAc = new AbortController();
-  try {
-    return { ok: true, ...(await auth.login(cid, (c) => { mainWin?.webContents.send('auth:code', c); try { const vu = new URL(c.verification_uri); if (vu.protocol === 'https:' && /(^|\.)microsoft\.com$/.test(vu.hostname)) shell.openExternal(vu.href); } catch {} }, loginAc.signal)) };
-  } catch (e) { log('auth: ' + e.message); return { ok: false, error: e.message === 'cancelled' ? 'Вход отменён' : e.message }; } finally { loginAc = null; }
-});
-ipcMain.on('auth:cancel', () => loginAc?.abort());
-ipcMain.handle('auth:logout', () => { auth.logout(); return auth.status(); });
-// Размер папки данных считаем АСИНХРОННО и небольшими пачками: синхронный обход тысяч файлов (ассеты, библиотеки, Java) замораживал лаунчер при открытии «Настроек»
-async function dirSizeAsync(root) {
-  let n = 0, level = [root];
-  while (level.length) {
-    const next = [];
-    for (let i = 0; i < level.length; i += 16) await Promise.all(level.slice(i, i + 16).map(async (d) => {
-      let ents; try { ents = await fs.promises.readdir(d, { withFileTypes: true }); } catch { return; }
-      const files = []; for (const e of ents) { const p = path.join(d, e.name); if (e.isDirectory()) next.push(p); else if (e.isFile()) files.push(p); }
-      for (let k = 0; k < files.length; k += 64) { const part = (await Promise.all(files.slice(k, k + 64).map((p) => fs.promises.stat(p).then((st) => st.size, () => 0)))).reduce((x, y) => x + y, 0); n += part; } // сначала дожидаемся суммы, потом прибавляем: «n += await …» теряет вклад параллельных задач
-    }));
-    level = next; await new Promise((r) => setImmediate(r)); // между уровнями папок отдаём управление интерфейсу
-  }
-  return n;
-}
-async function sweepAsync(root) { // удаляет недокачанные .part
-  let n = 0; const walk = async (d) => { let ents; try { ents = await fs.promises.readdir(d, { withFileTypes: true }); } catch { return; }
-    for (const e of ents) { const p = path.join(d, e.name); if (e.isDirectory()) await walk(p); else if (e.name.endsWith('.part')) { try { n += (await fs.promises.stat(p)).size; await fs.promises.unlink(p); } catch {} } } };
-  await walk(root); return n;
-}
-let storageCache = null, storageJob = null;
-ipcMain.handle('storage:info', async () => {
-  if (storageCache && Date.now() - storageCache.t < 30000) return { path: dataDir(), bytes: storageCache.bytes };
-  storageJob = storageJob || dirSizeAsync(dataDir()).then((b) => { storageCache = { bytes: b, t: Date.now() }; return b; }).finally(() => { storageJob = null; });
-  return { path: dataDir(), bytes: await storageJob };
-});
-ipcMain.on('storage:open', () => shell.openPath(dataDir()));
-ipcMain.handle('storage:clean', async () => {
-  if (game.active) return { ok: false, error: 'Идёт загрузка или игра' };
-  let n = await sweepAsync(path.join(dataDir(), 'minecraft'));
-  try { const g = path.join(dataDir(), 'logs', 'game.log'); n += fs.statSync(g).size; fs.unlinkSync(g); } catch {}
-  storageCache = null; return { ok: true, freed: n };
-});
 ipcMain.handle('inst:setLoader', async (_e, id, loader) => {
   try { const i = instances.need(String(id)); if (game.active) throw new Error('Идёт загрузка или игра'); instances.setLoader(i.id, String(loader), await Game.loaderLatest(String(loader), i.mc)); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
 });
@@ -375,18 +270,6 @@ const skincat = require('./skincat').create({ dir: dataDir(), skins, api: APPCFG
 ipcMain.handle('skcat:list', async (_e, force) => { try { return await skincat.list(!!force); } catch (e) { return { ok: false, error: e.message }; } });
 ipcMain.handle('skcat:png', async (_e, ids) => { try { return { ok: true, r: await skincat.pngs(Array.isArray(ids) ? ids.slice(0, 40).map(String) : []) }; } catch (e) { return { ok: false, error: e.message }; } });
 ipcMain.handle('skcat:download', async (_e, id) => { try { return { ok: true, ...(await skincat.download(String(id))) }; } catch (e) { return { ok: false, error: e.message }; } });
-ipcMain.handle('skins:list', () => skins.list());
-ipcMain.handle('skin:ely', async (_e, nick) => { try { return { ok: true, ...(await require('./ely').skin(nick)) }; } catch (e) { return { ok: false, error: e.message }; } });
-ipcMain.handle('skins:put', (_e, o) => tryo(() => ({ entry: skins.put(o) })));
-ipcMain.handle('skins:remove', (_e, id) => tryo(() => { skins.remove(String(id)); return {}; }));
-ipcMain.handle('skins:import', async () => {
-  const r = await dialog.showOpenDialog(mainWin, { filters: [{ name: 'Изображения', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }], properties: ['openFile'] }); if (r.canceled) return { ok: false };
-  return tryo(() => ({ name: path.parse(r.filePaths[0]).name.slice(0, 40), ...Skins.readImage(r.filePaths[0]) }));
-});
-ipcMain.handle('skins:export', async (_e, name, data) => {
-  try { const b = Buffer.from(String(data), 'base64'); Skins.check(b); const r = await dialog.showSaveDialog(mainWin, { defaultPath: String(name || 'skin').replace(/[\\/:*?"<>|]/g, '_') + '.png', filters: [{ name: 'PNG', extensions: ['png'] }] });
-    if (!r.canceled) fs.writeFileSync(r.filePath, b); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
-});
 const FM = require('./fm'), fm = new FM(dataDir());
 const idle = () => { if (game.active) throw new Error('Идёт загрузка или игра: файлы заняты'); };
 ipcMain.handle('fm:list', (_e, rel) => tryo(() => ({ r: fm.list(rel) })));
@@ -415,17 +298,6 @@ ipcMain.handle('acc:remove', (_e, id) => {
   if (gone?.type === 'ely' && gone.tok) { try { require('./ely').invalidate(safeStorage.decryptString(Buffer.from(gone.tok, 'base64')), gone.clientToken); } catch {} }
   writeSettings({ ...s, accounts: left, account: s.account === id ? left[0]?.id || null : s.account }); return { ok: true };
 });
-let availCache = null;
-ipcMain.handle('loaders:avail', async () => { // какие загрузчики есть для каких версий Minecraft
-  if (availCache) return availCache;
-  const j = async (u) => { try { const r = await fetch(u, { headers: { 'User-Agent': 'TotemLauncher' }, signal: AbortSignal.timeout(15000) }); return r.ok ? await r.json() : null; } catch { return null; } };
-  const [fo, fa, ne] = await Promise.all([j('https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json'), j('https://meta.fabricmc.net/v2/versions/game'), j('https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge')]);
-  const neo = (ne?.versions || []).filter((v) => !/alpha|beta/.test(v)).map((v) => { const m = /^(\d+)\.(\d+)\./.exec(v); return !m ? null : +m[1] >= 26 ? `${m[1]}.${m[2]}` : m[2] === '0' ? `1.${m[1]}` : `1.${m[1]}.${m[2]}`; }).filter(Boolean);
-  // ok = ответили все три сервера. Если нет интернета, список неполный и ok=false: интерфейс сам запросит его снова, когда сеть появится (раньше загрузчики возвращались только после перезапуска лаунчера)
-  const r = { forge: [...new Set(Object.keys(fo?.promos || {}).map((k) => k.replace(/-(latest|recommended)$/, '')))], fabric: (fa || []).map((x) => x.version), neoforge: [...new Set(neo)], ok: !!(fo && fa && ne) };
-  if (r.ok) availCache = r; return r;
-});
-ipcMain.on('ext:optifine', () => shell.openExternal('https://optifine.net/downloads')); // OptiFine скачивается вручную с сайта автора
 app.on('before-quit', addPlay);
 // ---------- аккаунты Ely.by, каталог ----------
 const Ely = require('./ely'), Cat = require('./catalog'), Diag = require('./diag');
@@ -442,7 +314,8 @@ ipcMain.handle('ely:login', async (_e, u, p, t) => {
   } catch (e) { return { ok: false, error: e.message, need2fa: !!e.twofa }; }
 });
 const WEB_OK = /(^|\.)(aka\.ms|curseforge\.com|modrinth\.com|optifine\.net|ely\.by|minecraft\.net|mojang\.com)$/;
-const safeWeb = (u) => { try { const x = new URL(String(u)); if (x.protocol !== 'https:' || x.username || x.password || x.port || !WEB_OK.test(x.hostname) || x.href.length > 600) return null; return x.href; } catch { return null; } }; // только https и наши сайты
+const webAllowed = (h) => WEB_OK.test(h) || require('./news-feeds').SOURCES.some((s) => s.hosts.test(h)); // + сайты, чьи новости показываем в ленте
+const safeWeb = (u) => { try { const x = new URL(String(u)); if (x.protocol !== 'https:' || x.username || x.password || x.port || !webAllowed(x.hostname) || x.href.length > 600) return null; return x.href; } catch { return null; } }; // только https и наши сайты
 ipcMain.on('ext:url', (_e, u) => { const h = safeWeb(u); if (h) openWeb(h); });
 // «Нет интернета» только если сеть действительно недоступна (проверяем двумя серверами); иначе показываем настоящую причину
 const isCancel = (e) => e?.message === 'cancelled' || e?.name === 'AbortError';
@@ -468,17 +341,6 @@ const vanillaGuard = (i, type) => { if (i.loader === 'vanilla' && !VANILLA_OK.in
 ipcMain.handle('cat:plan', async (_e, o) => { try { o = catIn(o); const i = instInfo(o.inst); vanillaGuard(i, o.type); return { ok: true, ...(await Cat.plan({ ...o, mc: i.mc, loader: i.loader, cfKey: defaults().curseforgeKey })) }; } catch (e) { return await catErr(e); } });
 ipcMain.handle('cat:install', async (_e, o) => { try { idleOnly(); o = catIn(o); const i = instInfo(o.inst); vanillaGuard(i, o.type); if (o.type !== 'modpack' && Cat.installedKeys(i.dir).includes(`${o.src === 'cf' ? 'cf' : 'mr'}:${o.id}${o.type === 'datapack' ? '@' + o.world : ''}`)) return { ok: false, error: 'Уже скачано в сборку «' + i.name + '»' }; const r = await catJob((sg) => Cat.install({ ...o, mc: i.mc, loader: i.loader, cfKey: defaults().curseforgeKey }, i.dir, prog, sg)); return { ok: true, ...r, note: o.type === 'shader' ? (await catJob((sg) => Cat.shaderSupport(i, prog, sg))).note : '' }; } catch (e) { return await catErr(e); } });
 ipcMain.handle('cat:pack', async (_e, o) => { try { o = catIn(o); return { ok: true, inst: await catJob((sg) => Cat.installPack({ id: o.id, title: o.title, mc: o.mc, loader: o.loader }, instances, prog, sg)) }; } catch (e) { return await catErr(e); } });
-// ---- обмен сборкой по коду (src/share.js): код делает только сборка из каталога; по коду друг получает те же версии файлов ----
-const Share = require('./share');
-const shareLoader = (p) => (p.loader === 'vanilla' ? '' : !app.isPackaged && process.env.TOTEM_MR_BASE ? 'test' : Game.loaderLatest(p.loader, p.mc));
-ipcMain.handle('share:make', async (_e, id) => { try {
-  const i = instInfo(id), r = await Cat.shareCollect(i), p = r.payload, n = Share.count(p);
-  if (!n) return { ok: false, error: i.loader === 'vanilla' && !r.manual.length ? 'В этой сборке нет файлов из каталога.' : 'В этой сборке нет файлов из каталога. Поделиться можно только сборкой, собранной из каталога: добавьте моды, ресурс-паки или шейдеры через вкладку «Каталог».' };
-  return { ok: true, code: Share.encode(p), stats: { mods: p.mods.length + p.modsOff.length, off: p.modsOff.length, resourcepacks: p.resourcepacks.length, shaders: p.shaders.length }, manual: r.manual.slice(0, 8), manualCount: r.manual.length };
-} catch (e) { return await catErr(e); } });
-ipcMain.handle('share:peek', (_e, code) => { try { const p = Share.decode(String(code ?? '')); return { ok: true, info: { name: p.name, mc: p.mc, loader: p.loader, mods: p.mods.length + p.modsOff.length, off: p.modsOff.length, resourcepacks: p.resourcepacks.length, shaders: p.shaders.length } }; } catch (e) { return { ok: false, error: e.message }; } });
-ipcMain.handle('share:import', async (_e, o) => { try { idleOnly(); const p = Share.decode(String(o?.code ?? '')); if (!VID.test(p.mc)) throw new Error('Неверная версия Minecraft'); const name = String(o?.name ?? '').replace(/[\u0000-\u001f\u202a-\u202e]/g, '').trim().slice(0, 40); const loaderVersion = await shareLoader(p);
-  return { ok: true, ...(await catJob((sg) => Cat.shareInstall(p, { name, loaderVersion }, instances, prog, sg))) }; } catch (e) { return await catErr(e); } });
 ipcMain.handle('cat:boost', async (_e, id) => { try { idleOnly(); const bi = instInfo(id); vanillaGuard(bi, 'mod'); return { ok: true, ...(await catJob((sg) => Cat.boost(bi, prog, sg))) }; } catch (e) { return await catErr(e); } });
 ipcMain.handle('cat:installed', () => { const r = {}; for (const i of instances.all()) { try { r[i.id] = Cat.installedKeys(instances.dir(i)); } catch { r[i.id] = []; } } return { ok: true, r }; });
 // ---------- новости Minecraft (главная) ----------
@@ -488,20 +350,6 @@ ipcMain.handle('news:list', (_e, force) => news.list(!!force));
 ipcMain.handle('news:tr', async (_e, ids) => { try { return { ok: true, r: await news.tr(Array.isArray(ids) ? ids.slice(0, 60).map(String).filter((x) => NID.test(x)) : []) }; } catch (e) { return { ok: false, error: e.message }; } });
 ipcMain.handle('news:imgs', async (_e, ids) => { try { return { ok: true, r: await news.imgs(Array.isArray(ids) ? ids.slice(0, 40).map(String).filter((x) => NID.test(x)) : []) }; } catch (e) { return { ok: false, error: e.message }; } });
 ipcMain.handle('news:item', (_e, id) => (NID.test(String(id)) ? news.item(String(id)) : { ok: false, error: 'Неверная новость' }));
-// ---------- «Бурмалдец»: ИИ-помощник по сборкам (вкладки «Каталог» и «Сборки») ----------
-if (!app.isPackaged) Cat.setTestBase(process.env.TOTEM_MR_BASE); // тестовый «Modrinth» — только из исходников
-const ai = require('./ai').create({ dir: dataDir(), log, Cat, cfKey: () => defaults().curseforgeKey, base: app.isPackaged ? '' : undefined });
-const AID = /^c[0-9a-f]{10}$/, AMID = /^m[0-9a-f]{10}$/;
-ipcMain.handle('ai:list', () => ai.list());
-ipcMain.handle('ai:get', (_e, id) => (AID.test(String(id)) ? ai.get(String(id)) : null));
-ipcMain.handle('ai:del', (_e, id) => (AID.test(String(id)) ? ai.remove(String(id)) : { ok: false }));
-ipcMain.handle('ai:clear', () => ai.clearAll());
-ipcMain.handle('ai:send', (_e, o) => ai.send({ chat: o?.chat && AID.test(String(o.chat)) ? String(o.chat) : null, text: typeof o?.text === 'string' ? o.text : '', retry: !!o?.retry }, (t) => { try { mainWin?.webContents.send('ai:status', String(t).slice(0, 80)); } catch {} }));
-ipcMain.on('ai:cancel', () => ai.cancel());
-ipcMain.handle('ai:install', async (_e, o) => { // установка предложенной сборки: одно задание в окошке загрузок (пауза/отмена работают как у каталога)
-  try { idleOnly(); if (!AID.test(String(o?.chat)) || !AMID.test(String(o?.msg))) throw new Error('Неверный запрос'); return { ok: true, ...(await catJob((sg) => ai.install(String(o.chat), String(o.msg), { instances, Game, prog, signal: sg, loaderLatest: !app.isPackaged && process.env.TOTEM_AI_BASE ? async () => 'test' : undefined }, Array.isArray(o.skip) ? o.skip.slice(0, 600).map(String).filter((x) => /^[\w.-]{1,64}$/.test(x)) : []))) }; }
-  catch (e) { return await catErr(e); }
-});
 ipcMain.handle('deps:install', async (_e, o) => { // установить моды-зависимости, которых не хватило игре (id берутся из журнала игры)
   try { idleOnly(); const i = instInfo(String(o?.inst ?? '')), ids = (Array.isArray(o?.ids) ? o.ids : []).slice(0, 30).map((x) => String(x).toLowerCase()).filter((x) => /^[a-z0-9_.\-]{2,64}$/.test(x)); if (!ids.length) throw new Error('Нет модов для установки');
     vanillaGuard(i, 'mod'); return { ok: true, ...(await catJob((sg) => Cat.installDeps([...new Set(ids)], { mc: i.mc, loader: i.loader }, i.dir, prog, sg))) }; }
@@ -544,15 +392,6 @@ ipcMain.handle('cf:check', async (_e, key) => { try { await Cat.cfCheck(key); re
 ipcMain.handle('shortcut:create', () => tryo(() => { createShortcut(); return {}; }));
 ipcMain.handle('skins:apply', (_e, wide, slim) => tryo(() => { const w = Buffer.from(String(wide), 'base64'), s = Buffer.from(String(slim), 'base64'); Skins.check(w); Skins.check(s);
   const dir = path.join(dataDir(), 'skin-active'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'wide.png'), w); fs.writeFileSync(path.join(dir, 'slim.png'), s); return {}; }));
-const ShotsM = require('./shots'), shots = new ShotsM(dataDir(), instances);
-ipcMain.handle('shots:list', () => tryo(() => ({ r: shots.list() })));
-ipcMain.handle('shots:thumb', (_e, rel) => { try { const p = shots.abs(rel), st = fs.statSync(p), tf = path.join(dataDir(), 'thumbs', crypto.createHash('sha1').update(p + st.mtimeMs).digest('hex') + '.jpg');
-  if (!fs.existsSync(tf)) { const img = nativeImage.createFromPath(p); if (img.isEmpty()) return null; fs.mkdirSync(path.dirname(tf), { recursive: true }); fs.writeFileSync(tf, img.resize({ width: 360, quality: 'good' }).toJPEG(80)); } return pathToFileURL(tf).href; } catch { return null; } });
-ipcMain.handle('shots:full', (_e, rel) => { try { return pathToFileURL(shots.abs(rel)).href; } catch { return null; } });
-ipcMain.handle('shots:rename', (_e, rel, n) => tryo(() => { shots.rename(rel, n); return {}; }));
-ipcMain.handle('shots:remove', async (_e, rel) => { try { const p = shots.abs(rel); try { await shell.trashItem(p); } catch { fs.unlinkSync(p); } return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } });
-ipcMain.handle('shots:save', async (_e, rel) => { try { const p = shots.abs(rel), r = await dialog.showSaveDialog(mainWin, { defaultPath: path.basename(p) }); if (!r.canceled) fs.copyFileSync(p, r.filePath); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } });
-ipcMain.on('shots:reveal', (_e, rel) => { try { shell.showItemInFolder(shots.abs(rel)); } catch {} });
 // Открытие ссылок: сначала браузер по умолчанию, затем системные запасные способы, в крайнем случае — копирование в буфер
 async function openWeb(url) {
   try { await shell.openExternal(url); return true; } catch {}
@@ -596,11 +435,30 @@ async function runReset(target) {
 
 // после самообновления новый процесс ждёт завершения старого (до 10 с), иначе блокировка единственного экземпляра его закрыла бы
 { const m = process.argv.map((a) => /^--wait-pid=(\d+)$/.exec(a)).find(Boolean); if (m) { const pid = +m[1], t0 = Date.now(), sl = new Int32Array(new SharedArrayBuffer(4)); const alive = () => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }; while (alive() && Date.now() - t0 < 10000) Atomics.wait(sl, 0, 0, 100); } }
+// ---- обработчики из src/ipc/*.js (подключаются после всех общих помощников выше) ----
+require('./ipc/ai-chat')({ Cat, Game, app, catErr, catJob, dataDir, defaults, idleOnly, instances, ipcMain, log, prog }, G); // src/ipc/ai-chat.js
+require('./ipc/ai-share-modupd')({ Diagnose, app, catErr, catJob, defaults, idleOnly, instInfo, instances, ipcMain, maxRamMb, prog, readSettings, vanillaGuard, writeSettings }, G); // src/ipc/ai-share-modupd.js
+require('./ipc/auth')({ MS_LOCKED, auth, defaults, ipcMain, log, shell }, G); // src/ipc/auth.js
+require('./ipc/files')({ Game, VID, dialog, game, instances, ipcMain, wrap }, G); // src/ipc/files.js
+require('./ipc/inst')({ Game, VID, game, instances, ipcMain, shell, wrap }, G); // src/ipc/inst.js
+require('./ipc/loaders')({ ipcMain, shell }, G); // src/ipc/loaders.js
+require('./ipc/settings')({ CAT_LOADERS, CAT_TYPES, Game, VID, app, dataDir, defaults, dialog, fs, ipcMain, maxRamMb, nativeImage, path, pathToFileURL, readSettings, writeSettings }, G); // src/ipc/settings.js
+require('./ipc/share-code')({ Cat, Game, VID, app, catErr, catJob, idleOnly, instInfo, instances, ipcMain, prog }, G); // src/ipc/share-code.js
+require('./ipc/shots')({ crypto, dataDir, dialog, fs, instances, ipcMain, nativeImage, path, pathToFileURL, shell, tryo }, G); // src/ipc/shots.js
+require('./ipc/skins')({ Skins, dialog, ipcMain, path, skins, tryo }, G); // src/ipc/skins.js
+require('./ipc/storage')({ dataDir, fs, game, ipcMain, path, shell }, G); // src/ipc/storage.js
 const RST = process.argv.map((a) => /^--totem-reset=(.+)$/.exec(a)).find(Boolean);
 if (RST) app.whenReady().then(() => runReset(RST[1]));
 else if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { const w = mainWin?.isVisible() ? mainWin : (loadWin || setupWin); if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
-  app.whenReady().then(() => { hardenSession(); return readSettings().setupDone === true ? startLoading() : showSetup(); });
+  // уборка временного мусора: недокачанные .tmp/.part, лишние TotemSkin-N.zip (по одному на дополнительное окно игры) и старые .mrpack во временной папке
+function cleanupTemps() {
+  try { const Safe = require('./safefile'); if (game.active) return; for (const i of instances.all()) { const d = instances.dir(i);
+      Safe.sweep(path.join(d, 'resourcepacks')); Safe.sweep(path.join(d, 'resourcepacks'), { maxAgeMs: 2 * 864e5, rx: /^TotemSkin-\d+\.zip(\.sha)?$/ }); Safe.sweep(path.join(d, 'mods')); Safe.sweep(d); }
+    Safe.sweep(dataDir()); Safe.sweep(path.join(dataDir(), 'skincat')); Safe.sweep(require('os').tmpdir(), { rx: /^totem-.*\.(mrpack|zip|tmp)$/ }); } catch (e) { log('cleanupTemps: ' + e.message); }
+}
+app.whenReady().then(() => { setTimeout(cleanupTemps, 30000).unref(); });
+app.whenReady().then(() => { hardenSession(); return readSettings().setupDone === true ? startLoading() : showSetup(); });
   app.on('window-all-closed', () => app.quit());
 }
