@@ -15,6 +15,8 @@ F=D.analyzeStatic([row('a-1.jar',{modId:'a',version:'1'}),row('a-2.jar',{modId:'
 F=D.analyzeStatic([row('forgemod.jar',{loader:'forge',warn:'Мод для forge, а в сборке fabric'}),row('old.jar',{warn:'Мод рассчитан на Minecraft 1.19.2, а сборка на 1.20.1'}),row('srv.jar',{env:'server'})],inst);
 assert(has(F,'wrong-loader')&&has(F,'wrong-mc')&&has(F,'server-only'));assert.equal(F[0].level,'error','ошибки выше предупреждений');
 F=D.analyzeStatic([row('optifine_HD_U_I9.jar',{modId:'optifine'}),row('sodium-fabric.jar',{modId:'sodium'})],inst);assert(has(F,'optifine-clash'));
+F=D.analyzeStatic([row('OptiFine_1.20.1_HD_U_I6.jar',{modId:'optifine',loader:'forge'})],{loader:'forge',mc:'1.20.1'});assert(has(F,'optifine-forge',(f)=>f.fix==='disable'),'OptiFine на Forge 1.20.1 — ошибка');
+F=D.analyzeStatic([row('OptiFine_1.12.2_HD_U_E3.jar',{modId:'optifine',loader:'forge'})],{loader:'forge',mc:'1.12.2'});assert(!has(F,'optifine-forge'),'на 1.12.2 OptiFine допустим');
 F=D.analyzeStatic([row('x.jar',{breaks:['y']}),row('y.jar')],inst);assert(has(F,'conflict'));
 F=D.analyzeStatic([row('a.jar')],{loader:'vanilla',mc:'1.20.1'});assert(has(F,'no-loader'));
 F=D.analyzeStatic(Array.from({length:260},(_,i)=>row('m'+i+'.jar')),inst,{ram:4096});assert(has(F,'ram'),'много модов, мало памяти');

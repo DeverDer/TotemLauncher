@@ -2,8 +2,23 @@
 
 Лаунчер Minecraft Java для Windows на Electron. Запуск: `npm install && npm start`. Сборка portable-exe: `npm run dist` → `dist/TotemLauncher.exe`. Тесты: `npm test` (Linux, пишут в /tmp).
 
+## Правила для ИИ при каждом обновлении (обязательно, без напоминаний от пользователя)
+1. **Окно «Что нового»** (`src/ui/whatsnew.js`, иконки `whatsnew-icons.js`): поднять версию в `package.json` (и `package-lock.json`), поставить ту же в `WN.version`, ПЕРЕПИСАТЬ `title` и `items` под текущее обновление (коротко, для игрока), нарисовать пиксельные иконки новых пунктов 18x18 и УДАЛИТЬ все иконки прошлого обновления. В текстах нельзя длинное тире «—», только «-». `tests/whatsnew.js` проверяет версию, тире, наличие иконок и отсутствие лишних. Иконки нужны только этому окну.
+2. Показ окна и приветственного тура - `src/ui/intro.js` (правила в шапке файла): новая установка видит тур (7 слайдов, закрыть можно только на последнем), после обновления - «Что нового» один раз.
+
+## Новогоднее оформление (сезон ny2027)
+Всё лежит в `src/ui/winter/` (скрипт, стили, картинки украшений `art/*.png`, фон `winter.jpg`) и подключается строками с пометкой `WINTER` (html, bg.js, app-*.js, main.js, src/ipc/settings.js); в main.js есть блок `WINTER:begin ... WINTER:end` (одноразовая миграция: новогодний фон и красная тема всем, прежние значения в `winterPrev`). Настройки `winterDecor`, `winterSnow` включают/выключают оформление. **Убрать после праздников: `node tools/remove-winter.js`** (удаляет папку, чистит все помеченные строки, возвращает прежние фон/цвет темы, потом нужно переписать окно «Что нового» и поднять версию). Тест: `tests/winter.js`.
+
+## Новые модули v0.19
+- `src/modupd.js` - проверка/установка обновлений модов по хэшам (Modrinth `version_files/update`), старые файлы уезжают в `.totem-update-backup/`; кнопка «Проверить моды на обновление» в карточке сборки + автопроверка раз в 12 ч (`src/ui/modupd.js`).
+- `src/aishare.js` - «Поделиться с ИИ»: отчёт о сборке для нейросети (личное вырезается) и применение ответа (блок ```totem-patch, белый список действий add/remove/disable/enable/set_ram, точка восстановления перед применением); UI `src/ui/aishare.js`.
+- `src/skincat-mojang.js` - второй источник каталога скинов (официальные профили Mojang по списку ников) рядом с craftdex.net; в интерфейсе карточки без картинки не показываются.
+- `src/news-feeds.js` - RSS/Atom-ленты сайтов о Minecraft для новостей (список источников в начале файла; нерабочая лента пропускается).
+- `src/zipw.js` + `zipworker.js` + `zipw-core.js` - тяжёлая распаковка (сборки, карты, natives) в отдельном потоке; `src/safefile.js` - атомарная запись и копия `options.txt.totem-bak`; `src/ui/idle.js` - пауза рисования (3D-скин, аура, снег, CSS-анимации), когда лаунчер свёрнут или идёт игра.
+- Optifine: как мод Forge работает только до 1.12.2; на новых Forge/NeoForge буст ставит Embeddium/ModernFix и Oculus/Iris, старый OptiFine выключается (`catalog.disableBadOptifine`, правило диагностики `optifine-forge`).
+
 ## Структура
-- `src/main.js` — главный процесс: окна (первый запуск → загрузка → главное), IPC, настройки (`%APPDATA%/totem-launcher/settings.json`), аккаунты, время в игре.
+- `src/main.js` — главный процесс: окна (первый запуск → загрузка → главное), общие помощники, настройки (`%APPDATA%/totem-launcher/settings.json`), аккаунты, время в игре. Обработчики IPC по темам вынесены в `src/ipc/*.js` (каждый файл - `register(C, G)`: `C` общие помощники из main.js, `G` живые значения окон; подключаются одним блоком в конце main.js). Новые обработчики добавляйте в подходящий файл `src/ipc/`, а не в main.js.
 - `src/preload.js` — мост `window.totem.*` (каждому методу соответствует `ipcMain.handle/on` в main.js).
 - `src/game.js` — установка версий Mojang, Java (рантайм Mojang), запуск, Forge/NeoForge/Fabric, загрузчик файлов (`runTasks`, sha1, отмена). Быстрый запуск без сети, если есть маркер `.installed`.
 - `src/instances.js` — сборки (свои папки mods/resourcepacks/shaderpacks/saves), список файлов, архив модов, точки восстановления, проверка совместимости.
@@ -11,7 +26,7 @@
 - `src/catalog.js` — Modrinth (моды, ресурс-паки, шейдеры, датапаки, .mrpack) и CurseForge (карты, нужен API-ключ), зависимости, буст FPS, OptiFine с optifine.net.
 - `src/ely.js`, `src/auth.js` — Ely.by (Yggdrasil + authlib-injector) и Microsoft (закрыт флагом `MS_LOCKED` в main.js).
 - `src/skinpack.js` — скин локального аккаунта в игре через ресурс-пак TotemSkin.zip; `src/skins.js` — хранение скинов; `src/shots.js` — скриншоты; `src/fm.js` — файловый менеджер (только внутри папки данных).
-- `src/ui/` — интерфейс без сборщика: `main.html`, `app.js` (вся логика), `app.css`, `skin.js` (3D-персонаж на WebGL, анимации), `icons.js` (пиксельные иконки в коде), `bg.js` (фоны), `assets/`.
+- `src/ui/` — интерфейс без сборщика: `main.html`, `app.js` + `app-play.js`, `app-builds.js`, `app-skin.js`, `app-catalog.js`, `app-start.js` (раньше всё было в одном app.js; это обычные скрипты с общей областью видимости, порядок подключения в main.html менять нельзя), `app.css`, `skin.js` (3D-персонаж на WebGL, анимации), `icons.js` (пиксельные иконки в коде), `bg.js` (фоны), `assets/`.
 
 ## Несколько окон игры (v0.13)
 - `Game._run(ctx, …)` — общий конвейер запуска. `ctx` = сам `Game` (основное окно `main`) или объект окна из `Game.openWindow()` (`w2`, `w3`…). Состояние окон: `Game.list()` → событие `wins:state` → `totem.onWins`. Остановка: `stopWin(id)` / `stopAll()` (в интерфейсе — меню на кнопке «Остановить», если окон больше одного).

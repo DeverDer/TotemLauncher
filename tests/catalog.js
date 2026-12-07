@@ -30,7 +30,12 @@ let urls=[];global.fetch=async(u,o)=>{urls.push(u);if(FILES[u])return new Respon
  assert(Cat.okHost('https://cdn.modrinth.com/x')&&!Cat.okHost('http://cdn.modrinth.com/x')&&!Cat.okHost('https://evil.com/x')&&!Cat.okHost('https://modrinth.com.evil.com/x'));
  // буст FPS: Fabric / Forge
  let b=await Cat.boost({mc:'1.20.1',loader:'fabric',dir:R+'/f'});assert.deepEqual(b.installed,['Sodium','FerriteCore','EntityCulling']);assert(b.warnings.some(w=>/Lithium/.test(w)&&/1\.20\.1/.test(w)),'Lithium не подходит — предупреждение');assert(b.warnings.some(w=>/Starlight/.test(w)));
- b=await Cat.boost({mc:'1.20.1',loader:'forge',dir:R+'/g'});assert.deepEqual(b.installed,['FerriteCore','EntityCulling']);assert(b.warnings.some(w=>/OptiFine/.test(w)),'OptiFine недоступен — предупреждение');assert(!b.warnings.some(w=>/Sodium|Lithium|Starlight/.test(w)),'Fabric-моды для Forge не ставим');
+ fs.mkdirSync(R+'/g/mods',{recursive:true});fs.writeFileSync(R+'/g/mods/OptiFine_1.20.1_HD_U_I6.jar','OPTI');const optiCalls=urls.length;
+ b=await Cat.boost({mc:'1.20.1',loader:'forge',dir:R+'/g'});assert.deepEqual(b.installed,['FerriteCore','EntityCulling']);assert(!urls.slice(optiCalls).some(u=>/optifine\.net/.test(u)),'на Forge новее 1.12.2 OptiFine не скачиваем (игра вылетает)');
+ assert(b.warnings.some(w=>/OptiFine/.test(w)&&/\.disabled/.test(w)),'готовый OptiFine на новом Forge выключается');assert(fs.existsSync(R+'/g/mods/OptiFine_1.20.1_HD_U_I6.jar.disabled')&&!fs.existsSync(R+'/g/mods/OptiFine_1.20.1_HD_U_I6.jar'));
+ assert(b.warnings.some(w=>/Embeddium/.test(w)),'вместо OptiFine пробуем Embeddium');assert(!b.warnings.some(w=>/Sodium|Lithium|Starlight/.test(w)),'Fabric-моды для Forge не ставим');
+ b=await Cat.boost({mc:'1.12.2',loader:'forge',dir:R+'/g12'});assert(urls.some(u=>/optifine\.net\/downloads/.test(u)),'на Forge 1.12.2 OptiFine по-прежнему ставится');assert(b.warnings.some(w=>/OptiFine/.test(w)),'сайт OptiFine недоступен — предупреждение');
+ assert(Cat.optifineOk({loader:'forge',mc:'1.12.2'})&&Cat.optifineOk({loader:'forge',mc:'1.8.9'})&&!Cat.optifineOk({loader:'forge',mc:'1.16.5'})&&!Cat.optifineOk({loader:'forge',mc:'1.20.1'})&&!Cat.optifineOk({loader:'neoforge',mc:'1.12.2'})&&!Cat.optifineOk({loader:'fabric',mc:'1.12.2'}));
  b=await Cat.boost({mc:'1.20.1',loader:'vanilla',dir:R+'/v'});assert(b.installed.length===0&&b.warnings.length===1);
  // шейдеры: на не-Forge ставится Iris (его нет в моке) -> понятное предупреждение
  const sh=await Cat.shaderSupport({mc:'1.20.1',loader:'fabric',dir:R+'/s'});assert(/Iris|OptiFine/.test(sh.note));
