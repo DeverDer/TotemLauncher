@@ -2,7 +2,7 @@
 const assert = require('assert'), http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
 const News = require('../src/news.js');
 const IMG = 'data:image/png;base64,iVBORw0KGgo=';
-let mode = 'ok';
+let mode = 'ok', trCalls = 0;
 const day = (n) => new Date(Date.UTC(2026, 10, 18) - n * 864e5).toISOString();
 const NEWS = { version: 1, entries: [
   { title: 'Wolf <b>Avenger</b> arrives', category: 'Minecraft: Java Edition', date: day(8), text: 'Meet the new &amp; loyal companion.', newsPageImage: { url: IMG }, readMoreLink: 'https://www.minecraft.net/en-us/article/wolf-avenger' },
@@ -36,11 +36,11 @@ const srv = http.createServer((q, r) => {
   if (q.url === '/v2/javaPatchNotes.json') return send(PATCH);
   if (q.url === '/v2/content/r.json') return send({ title: 'x', body: BODY });
   if (q.url === '/v2/content/r0.json') return send('<p>plain html body</p>');
-  if (q.url.startsWith('/tr')) { let b = ''; q.on('data', (c) => (b += c)); q.on('end', () => { const t = decodeURIComponent(b.slice(2).replace(/\+/g, ' ')), L = t.split('\n'); if (mode === 'trbad') return send([[['всё одной строкой', t]]]); send([L.map((l) => ['RU:' + l + '\n', l])]); }); return; }
+  if (q.url.startsWith('/tr')) { let b = ''; q.on('data', (c) => (b += c)); q.on('end', () => { const t = decodeURIComponent(b.slice(2).replace(/\+/g, ' ')), L = t.split('\n'); trCalls++; if (mode === 'tr429' && trCalls <= 2) return send('slow down', 429); if (mode === 'tr429all') return send('slow down', 429); if (mode === 'trbad' && L.length > 1) return send([[['всё одной строкой', t]]]); send([L.map((l) => ['RU:' + l + '\n', l])]); }); return; }
   send({}, 404);
 }).listen(0, '127.0.0.1', async () => {
   const base = 'http://127.0.0.1:' + srv.address().port, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'news-'));
-  const mk = (o = {}) => News.create({ dir, base, trUrl: base + '/tr', online: async () => true, translateOn: () => true, ...o });
+  const mk = (o = {}) => News.create({ dir, base, trUrl: base + '/tr', trWait: 20, online: async () => true, translateOn: () => true, ...o });
   let n = mk(), r = await n.list(true);
   assert(r.ok); const ids = r.items.map((x) => x.title);
   assert(!ids.some((t) => /Dungeons|Bad date|Old snapshot|Older/.test(t.replace(/^RU:/, ''))) || ids.some((t) => /Older/.test(t)), 'отфильтрованы чужие игры, плохие даты, старые снапшоты');
@@ -58,11 +58,21 @@ const srv = http.createServer((q, r) => {
   const d1 = await n.item(r.items.find((x) => /26w01a/.test(x.title)).id); assert(/inline body/.test(d1.html), 'встроенный body');
   assert.equal((await n.item('nffffffffffff')).ok, false);
   // перевод вернул не то число строк — остаётся оригинал
-  mode = 'trbad'; const n2 = mk({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'news2-')) }); const r2 = await n2.list(true); assert(r2.ok && !r2.items[0].title.startsWith('RU:') && !/всё одной/.test(r2.items[0].title), 'сбой перевода → оригинал');
+  // Google склеил строки в один фрагмент: строки переводятся по одной, переводы НЕ съезжают на соседние новости
+  mode = 'trbad'; const n2 = mk({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'news2-')) }); const r2 = await n2.list(true);
+  assert(r2.ok && r2.items.every((x) => !/всё одной/.test(x.title + x.desc)), 'склеенный ответ не попадает в новости');
+  { const w2 = r2.items.find((x) => /Wolf/.test(x.title)); assert(/^RU:Wolf Avenger arrives$/.test(w2.title) && /^RU:Meet the new & loyal companion\.$/.test(w2.desc), 'заголовок и описание свои, не соседние: ' + w2.title + ' / ' + w2.desc); }
+  // лимит Google (429): ждём и повторяем, перевод в итоге есть
+  mode = 'tr429'; trCalls = 0; const n6 = mk({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'news6-')) }); const r6 = await n6.list(true);
+  assert(trCalls >= 3 && r6.items[0].title.startsWith('RU:'), '429 пережидаем и повторяем: ' + trCalls + ' ' + r6.items[0].title);
+  // лимит не снимается: оригинал остаётся, а когда сервер оживает - следующий запрос переводит недостающее
+  mode = 'tr429all'; const n7 = mk({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'news7-')) }); const r7 = await n7.list(true);
+  assert(r7.ok && !r7.items[0].title.startsWith('RU:'), 'пока лимит - оригинал'); mode = 'ok';
+  const got = await n7.tr(r7.items.map((x) => x.id)); assert(Object.keys(got).length === r7.items.length && Object.values(got).every((v) => v.title.startsWith('RU:')), 'недопереведённое доводится при следующем запросе');
   // перевод выключен
   mode = 'ok'; const n3 = mk({ translateOn: () => false }); const r3 = await n3.list(true); assert(!r3.items.some((x) => x.title.startsWith('RU:')), 'без перевода');
   // кэш перевода живёт на диске
-  await new Promise((q) => setTimeout(q, 1800)); assert(fs.existsSync(path.join(dir, 'news-translate.json')), 'кэш перевода записан');
+  await new Promise((q) => setTimeout(q, 1800)); assert(fs.existsSync(path.join(dir, 'news-translate-v2.json')), 'кэш перевода записан');
   // сервер лежит
   mode = 'down'; const r4 = await mk({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'news3-')) }).list(true); assert.equal(r4.ok, false); assert.equal(r4.offline, false, 'есть интернет, но сервер недоступен');
   const r5 = await mk({ online: async () => false }).list(true); assert.equal(r5.offline, true, 'нет интернета');

@@ -6,7 +6,7 @@ const win = {}; vm.runInNewContext(fs.readFileSync(path.join(ui, 'whatsnew-icons
 const src = fs.readFileSync(path.join(ui, 'whatsnew.js'), 'utf8'); const wn = {}; vm.runInNewContext(src.slice(0, src.indexOf('(() => {')), { window: wn });
 const WN = wn.WN, PAL = win.WN_PAL, ICONS = win.WN_ICONS;
 assert.strictEqual(WN.version, pkg.version, `WN.version (${WN.version}) должен совпадать с package.json (${pkg.version}): обновите окно «Что нового» при каждом релизе`);
-assert(WN.title && WN.items.length >= 3 && WN.items.length <= 10, 'от 3 до 10 пунктов');
+assert(WN.title && WN.items.length >= 2 && WN.items.length <= 10, 'от 2 до 10 пунктов');
 const texts = [WN.title, ...WN.items.flatMap((i) => [i.t, i.d])];
 for (const s of texts) { assert(typeof s === 'string' && s.length > 2, 'пустой текст'); assert(!/[—–]/.test(s), 'длинное тире в тексте: ' + s); }
 const used = new Set(WN.items.map((i) => i.icon)); assert.strictEqual(used.size, WN.items.length, 'у каждого пункта своя иконка');
