@@ -21,5 +21,10 @@ body.winter header,body.winter .glass:not(.lc):not(.hint):not(.ddb):not(.vrow):n
 @keyframes wsway{from{transform:rotate(-5deg)}to{transform:rotate(5deg)}}
 @keyframes wbulb{0%{opacity:1}50%{opacity:.28}}
 @keyframes wtwink{50%{filter:brightness(1.35)}}
-body.idle #wdecor *,body.idle #wdecor{animation-play-state:paused!important}
+body.idle #wdecor *{animation-play-state:paused!important}
 body.noanim #wdecor *{animation:none!important}
+/* украшения и снег едут вместе с окном при сворачивании/разворачивании (те же анимации, что у .win), а не висят на месте */
+body.wmin-out #wdecor,body.wmin-out #wsnow{animation:winMinOut .24s cubic-bezier(.5,0,.9,.45) both;transform-origin:50% 100%}
+body.wmin-in #wdecor,body.wmin-in #wsnow{animation:winMinIn .36s cubic-bezier(.18,.9,.3,1) both;transform-origin:50% 100%}
+body.wmin-hold #wdecor,body.wmin-hold #wsnow{opacity:0;animation:none}
+body.noanim #wdecor,body.noanim #wsnow{animation:none!important}

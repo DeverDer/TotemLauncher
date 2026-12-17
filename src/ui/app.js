@@ -19,10 +19,13 @@ document.addEventListener('pointerdown', (e) => { const t = e.target.closest?.('
 // в окне Electron без рамки поле ввода иногда не получает фокус с первого клика — подстраховка
 document.addEventListener('pointerdown', (e) => { const t = e.target.closest?.('input:not([type=checkbox]):not([type=range]),textarea'); if (t) setTimeout(() => { if (document.activeElement !== t) t.focus(); }, 0); }, true);
 $('wmin').onclick = () => totem.winMin(); $('wclose').onclick = () => totem.close();
-// анимация сворачивания/разворачивания: главный процесс шлёт win:pre-min перед сворачиванием и win:restored после разворачивания
+// анимация сворачивания/разворачивания: главный процесс шлёт win:pre-min перед сворачиванием, win:minimized когда окно свернулось и win:restored при разворачивании.
+// Пока окно свёрнуто, интерфейс остаётся спрятанным (wmin-hold): иначе при разворачивании окно на миг показывается целиком, и только потом начинается анимация.
 let wOutT = 0; const bcl = document.body.classList;
-totem.onWinPreMin(() => { bcl.add('wmin-used'); bcl.remove('wmin-in'); bcl.add('wmin-out'); clearTimeout(wOutT); wOutT = setTimeout(() => bcl.remove('wmin-out'), 3000); });
-totem.onWinRestored(() => { clearTimeout(wOutT); bcl.add('wmin-used'); bcl.remove('wmin-out'); bcl.remove('wmin-in'); void document.body.offsetWidth; bcl.add('wmin-in'); setTimeout(() => bcl.remove('wmin-in'), 420); });
+const winIn = () => { if (!bcl.contains('wmin-hold') && !bcl.contains('wmin-out')) return; clearTimeout(wOutT); bcl.add('wmin-used'); bcl.remove('wmin-out', 'wmin-hold', 'wmin-in'); void document.body.offsetWidth; bcl.add('wmin-in'); setTimeout(() => bcl.remove('wmin-in'), 420); };
+totem.onWinPreMin(() => { bcl.add('wmin-used'); bcl.remove('wmin-in', 'wmin-hold'); bcl.add('wmin-out'); clearTimeout(wOutT); wOutT = setTimeout(winIn, 1500); }); // 1500 мс - на случай, если окно так и не свернулось
+totem.onWinMinimized(() => { clearTimeout(wOutT); bcl.remove('wmin-out', 'wmin-in'); bcl.add('wmin-used', 'wmin-hold'); });
+totem.onWinRestored(winIn); document.addEventListener('visibilitychange', () => { if (!document.hidden) winIn(); });
 // «на весь экран» ⇄ плавающее окно (главный процесс меняет границы окна, сюда приходит состояние)
 const setMaxUi = (m) => { document.body.classList.toggle('wmax', !!m); $('wmax').title = m ? 'В окно' : 'На весь экран'; $('wmax').firstElementChild.dataset.i = m ? 'restore' : 'max'; PIX.hydrate(); };
 $('wmax').onclick = () => totem.winMax(); totem.onWinState((st) => setMaxUi(st.max)); totem.winState().then((st) => setMaxUi(st.max)).catch(() => {});
@@ -55,7 +58,8 @@ $('lgo').onclick = lgo; $('lnick').onkeydown = (e) => { if (e.key === 'Enter') l
 const selInfoOf = (q) => { if (!q) return null; if (q.k === 'i') { const i = INST.find((x) => x.id === q.id); return i && { t: i.name, v: i.mc, b: `${i.name} (${i.loader})` }; } return IV.includes(q.id) ? { t: 'Minecraft — ' + q.id, v: q.id, b: 'Vanilla' } : null; }, selInfo = () => selInfoOf(SEL);
 const gIcon = () => ic('grass', 'gim');
 const rowHtml = (k, id, t, s, cur = SEL) => { const on = cur && cur.k === k && cur.id === id; return `<button class="ddi${on ? ' on' : ''}" data-k=${k} data-id="${esc(id)}">${gIcon(k)}<span><b>${esc(t)}</b><small>${esc(s)}</small></span><span class=st>${on ? ic('check') : ic('minus')}</span></button>`; };
-const drawDD = () => { $('l-inst').innerHTML = INST.map((i) => rowHtml('i', i.id, i.name, `${i.mc} · ${i.loader}`)).join('') || '<p class=empty>Сборок модов нет. Создайте во вкладке «Сборки».</p>';
+const emptyInst = () => (INST.length ? '<p class=empty>Все сборки скрыты. Вернуть их можно во вкладке «Сборки».</p>' : '<p class=empty>Сборок модов нет. Создайте во вкладке «Сборки».</p>');
+const drawDD = () => { $('l-inst').innerHTML = INST.filter((i) => !i.hidden).map((i) => rowHtml('i', i.id, i.name, `${i.mc} · ${i.loader}`)).join('') || emptyInst();
   $('l-ver').innerHTML = IV.filter(isVan).sort().reverse().map((v) => rowHtml('v', v, 'Minecraft — ' + v, 'Ванилла')).join('') || '<p class=empty>Нет установленных версий. Откройте «Загрузки».</p>';
   const s = selInfo(); $('ddt').textContent = s ? s.t : 'Выберите версию'; $('ddi').innerHTML = gIcon(SEL ? SEL.k : 'v'); renderBar(); };
 // v0.18: выбор сборки не выезжает меню, а заменяет содержимое рамки со скином (всё движется внутри рамки)

@@ -598,6 +598,7 @@ body.noanim .aifab.on{animation:none}
 
 /* ---------- v0.23: анимация сворачивания окна ---------- */
 body.wmin-used .win{animation:none}
+body.wmin-hold .win{animation:none;opacity:0}
 body.wmin-out .win{animation:winMinOut .24s cubic-bezier(.5,0,.9,.45) both;transform-origin:50% 100%}
 body.wmin-in .win{animation:winMinIn .36s cubic-bezier(.18,.9,.3,1) both;transform-origin:50% 100%}
 @keyframes winMinOut{to{transform:translateY(9%) scale(.62,.3);opacity:0;filter:brightness(1.5) blur(1.5px)}}
@@ -734,7 +735,11 @@ body[data-page=bl] .aifab .aift small{display:none}
 .fmenu button{display:flex;align-items:center;gap:10px;padding:9px 12px;border:0;background:transparent;color:var(--tx);font:inherit;font-weight:600;font-size:14px;cursor:pointer;text-align:left}
 .fmenu button:hover{background:hsl(var(--h) calc(55% * var(--s)) 32%)}
 .fmenu button.d{color:#ff8a8a}
+
 .fmenu .pi{width:20px;height:20px}
+.cmenu{z-index:140;min-width:236px;transform:scale(.94);transform-origin:0 0;transition:opacity .12s,transform .14s steps(3),visibility .12s}.cmenu.on{transform:none}
+.cmenu button.d{margin-top:4px;border-top:2px solid rgba(255,255,255,.08)}.cmenu button.d .pi{opacity:1}
+.bli.hid{opacity:.55}.bli.hid small::after{content:' · скрыта из списка'}
 /* проверка сборки и журнал ошибок */
 .errp{width:min(840px,94%);max-height:88%;display:flex;flex-direction:column;gap:12px}
 .errl{overflow:auto;min-height:0;flex:1;display:flex;flex-direction:column;gap:12px;padding:4px 6px 4px 4px}

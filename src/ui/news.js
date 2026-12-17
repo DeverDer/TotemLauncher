@@ -35,6 +35,14 @@
     if (r?.ok) for (const [id, v] of Object.entries(r.r)) { const it = N.items.find((x) => x.id === id); if (it) { it.title = v.title; it.desc = v.desc; it.t = 1; } }
   };
 
+  // Google иногда отвечает отказом (лимит запросов): тогда новости остаются на английском. Через несколько секунд пробуем снова (до 5 раз) и обновляем карточки.
+  const sigOf = () => N.items.length + '\n' + N.items.slice(0, N.shown).map((x) => [x.id, x.title, x.desc, x.images.join(',')].join('|')).join('\n');
+  let trTry = 0, trTimer = 0;
+  const retryTr = () => {
+    clearTimeout(trTimer); if (SET.newsRu === false || trTry >= 5 || !N.items.slice(0, N.shown).some((x) => !x.t)) return;
+    trTimer = setTimeout(async () => { trTry++; await ensureTr(N.shown); const sig = sigOf(); if (sig !== N.sig) { N.sig = sig; draw(); } retryTr(); }, 6000 + trTry * 6000);
+  };
+
   // у списков изменений фото лежат внутри текста: подгружаем их в фоне для показанных новостей и обновляем карусель
   const ensureImgs = async () => {
     const ids = N.items.slice(0, N.shown).filter((x) => x.tag !== 'news' && !x.im).map((x) => x.id); if (!ids.length) return;
@@ -53,9 +61,9 @@
     if (r.ok) {
       N.items = r.items; N.state = 'ok';
       await ensureTr(Math.max(N.shown, PAGE));
-      const sig = N.items.length + '\n' + N.items.slice(0, N.shown).map((x) => [x.id, x.title, x.desc, x.images.join(',')].join('|')).join('\n');
+      const sig = sigOf();
       if (sig !== N.sig) { N.sig = sig; draw(); }
-      ensureImgs();
+      ensureImgs(); trTry = 0; retryTr();
       if (manual) toast('Новости обновлены');
     } else if (!N.items.length) { N.state = 'err'; N.offline = !!r.offline; N.sig = ''; draw(); }
     else if (manual) toast(r.offline ? 'Нет подключения к интернету' : 'Не удалось обновить новости', 1); // старый список остаётся
@@ -64,7 +72,7 @@
 
   const more = async () => {
     const b = $('nmore'); if (b) { b.disabled = true; b.textContent = 'Загрузка…'; }
-    await ensureTr(N.shown + PAGE); const top = list.scrollTop; N.shown += PAGE; N.sig = ''; draw(); list.scrollTop = top; ensureImgs();
+    await ensureTr(N.shown + PAGE); const top = list.scrollTop; N.shown += PAGE; N.sig = ''; draw(); list.scrollTop = top; ensureImgs(); trTry = 0; retryTr();
   };
 
   // ---------- карусель фото ----------

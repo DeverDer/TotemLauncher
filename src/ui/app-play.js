@@ -14,7 +14,7 @@ const NW = { sel: null, id: null, seen: false, mode: 0, info: null, skins: [] };
 const nwErr = (t) => { $('nwerr').textContent = t || ''; };
 const nwBusy = (on) => { $('winm').querySelector('.winp').classList.toggle('busy', on); $('nwgo').disabled = on; $('nwx').innerHTML = ic('x') + (on ? 'Отмена' : 'Закрыть'); };
 const nwShow = (pct, text, ind) => { $('nwpct').textContent = pct + '%'; $('nwfill').style.width = pct + '%'; $('nwtrack').classList.toggle('ind', !!ind); $('nwst').textContent = text || ''; };
-const drawNDD = () => { $('nl-inst').innerHTML = INST.map((i) => rowHtml('i', i.id, i.name, `${i.mc} · ${i.loader}`, NW.sel)).join('') || '<p class=empty>Сборок модов нет. Создайте во вкладке «Сборки».</p>';
+const drawNDD = () => { $('nl-inst').innerHTML = INST.filter((i) => !i.hidden).map((i) => rowHtml('i', i.id, i.name, `${i.mc} · ${i.loader}`, NW.sel)).join('') || emptyInst();
   $('nl-ver').innerHTML = IV.filter(isVan).sort().reverse().map((v) => rowHtml('v', v, 'Minecraft — ' + v, 'Ванилла', NW.sel)).join('') || '<p class=empty>Нет установленных версий. Откройте «Загрузки».</p>';
   const q = selInfoOf(NW.sel); $('nddt').textContent = q ? q.t : 'Выберите версию'; $('nddi').innerHTML = gIcon(NW.sel ? NW.sel.k : 'v'); };
 const nwAccount = () => (NW.mode === 1 ? ACC.accounts.find((a) => a.id === $('nwa').value) : null);
