@@ -40,7 +40,7 @@ module.exports = function register(C, G) {
     if ('bgBright' in p) { const b = Math.round(+p.bgBright); if (!(b >= 30 && b <= 130)) return { ok: false, error: 'Яркость фона: 30–130 %' }; c.bgBright = b; }
     if ('themeSat' in p) { const v = Number(p.themeSat); if (!Number.isFinite(v) || v < 0 || v > 1) return { ok: false, error: 'Неверный цвет темы' }; c.themeSat = Math.round(v * 100) / 100; }
     if ('themeHue' in p) { const h = Number(p.themeHue); if (!Number.isFinite(h) || h < 0 || h > 360) return { ok: false, error: 'Неверный цвет темы' }; c.themeHue = Math.round(h) % 360; }
-    for (const k of ['fullscreen', 'anim', 'openAtLogin', 'minimizeOnPlay', 'showAfterExit', 'skinInGame', 'sharedOptions', 'bgBlur', 'notify', 'hoverFx', 'transFx', 'playAura', 'newsRu', 'newsHide', 'onboardDone', 'modUpdCheck',
+    for (const k of ['fullscreen', 'anim', 'openAtLogin', 'minimizeOnPlay', 'showAfterExit', 'skinInGame', 'sharedOptions', 'gpuHigh', 'bgBlur', 'notify', 'hoverFx', 'transFx', 'playAura', 'newsRu', 'newsHide', 'onboardDone', 'modUpdCheck',
     'winterDecor', 'winterSnow', // WINTER
   ]) if (k in p) c[k] = !!p[k];
     if ('lastSeenVersion' in p) { if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(String(p.lastSeenVersion))) return { ok: false, error: 'Неверная версия' }; c.lastSeenVersion = String(p.lastSeenVersion); }
@@ -52,6 +52,7 @@ module.exports = function register(C, G) {
       if (!ok) return { ok: false, error: 'Неверные настройки каталога' }; c.catPrefs = { type: q.type || 'mod', mc: q.mc || '', loader: q.loader || '', sort: q.sort || 'pop', inst: q.inst || '' }; }
     if ('selected' in p) { const v = String(p.selected); if (v.length > 80) return { ok: false, error: 'Неверный выбор' }; c.selected = v; }
     writeSettings({ ...readSettings(), ...c });
+    if (c.gpuHigh === false) require('../gpu').clear([dataDir(), path.dirname(readSettings().javaPath || '')]).catch(() => {}); // выключили: убираем свои записи Windows о видеокарте
     if ('openAtLogin' in c) app.setLoginItemSettings({ openAtLogin: c.openAtLogin, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath });
     return { ok: true };
   });

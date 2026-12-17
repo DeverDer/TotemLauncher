@@ -254,7 +254,7 @@ function buildArgs(c) {
 const splitRam = (total, n) => Math.max(1024, Math.floor(total / Math.max(1, n)));
 const LIVE = ['preparing', 'downloading', 'installing', 'launching', 'playing'];
 
-const Deps = require('./deps'), Diag = require('./diag'), OptSync = require('./optsync');
+const Deps = require('./deps'), Diag = require('./diag'), OptSync = require('./optsync'), Gpu = require('./gpu');
 class Game {
   constructor(root, getSettings, emit, log, getAuth, emitWins) {
     this.getAuth = getAuth || (async () => null);
@@ -370,6 +370,7 @@ class Game {
       fs.mkdirSync(path.join(this.root, '..', 'logs'), { recursive: true });
       const lf = fs.createWriteStream(path.join(this.root, '..', 'logs', opt.logName || 'game.log')); let tail = '';
       const jw = path.join(path.dirname(p.javaBin), 'javaw.exe'), exe = fs.existsSync(jw) ? jw : p.javaBin; // javaw: без консоли; windowsHide не ставим — иначе окно игры может создаться скрытым
+      try { const gr = await Gpu.apply(p.javaBin, S.gpuHigh !== false); if (gr) this.log('gpu: высокая производительность для ' + path.basename(path.dirname(path.dirname(p.javaBin)))); } catch {} // видеокарта для Java этой версии (см. gpu.js); без прав и на не-Windows молча пропускается
       const skinDir = path.join(this.root, '..', 'skin-active'), dataDir = path.join(this.root, '..'), omc = OptSync.mcOf(inst, id), shareOpt = S.sharedOptions !== false;
       if (shareOpt) { try { OptSync.pull(gameDir, omc, dataDir); } catch (e) { this.log('options: ' + e.message); } } // общие настройки игры из других сборок (до скина: он дописывает свою строку ресурс-паков)
       if (opt.hasSkin) { // дополнительное окно: свой скин в отдельном ресурс-паке (TotemSkin-N.zip), чтобы не трогать файлы первого окна

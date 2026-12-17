@@ -102,6 +102,8 @@ const stages = [
       mainWin.once('ready-to-show', () => { clearTimeout(guard); res(); });
       mainWin.webContents.once('did-fail-load', (_e, c, d) => rej(new Error('UI: ' + d)));
       mainWin.on('closed', () => { mainWin = null; if (!quitting) app.quit(); });
+      // интерфейс прячется, пока окно свёрнуто (win:minimized), и красиво появляется при разворачивании (win:restored): без вспышки готового окна до анимации
+      mainWin.on('minimize', () => { try { mainWin.webContents.send('win:minimized'); } catch {} });
       mainWin.on('restore', () => { try { mainWin.webContents.send('win:restored'); } catch {} });
       // простой: свёрнуто/скрыто или идёт игра и окно лаунчера не в фокусе - интерфейс перестаёт рисовать 3D-скин и анимации (меньше нагрузка на видеокарту и память во время игры)
       const idleNow = () => { try { return !!mainWin && (mainWin.isMinimized() || !mainWin.isVisible() || (!!game.active && !mainWin.isFocused())); } catch { return false; } };
@@ -182,7 +184,7 @@ const Game = require('./game');
 const MS_LOCKED = true; // вход через Microsoft временно закрыт (код в auth.js сохранён)
 const maxRamMb = () => Math.max(2048, Math.floor(require('os').totalmem() / 1048576) - 1024); // ОЗУ компьютера минус 1 ГБ системе
 const curAcc = (s) => (s.accounts || []).find((a) => a.id === s.account) || null;
-const defaults = () => { const s = readSettings(); return { ram: Math.min(4096, maxRamMb()), javaPath: '', anim: true, fullscreen: false, openAtLogin: false, minimizeOnPlay: false, jvmArgs: '', gameArgs: '', width: 0, height: 0, skinInGame: true, sharedOptions: true, bgHome: 'portal', themeHue: 272, themeSat: 1,
+const defaults = () => { const s = readSettings(); return { ram: Math.min(4096, maxRamMb()), javaPath: '', anim: true, fullscreen: false, openAtLogin: false, minimizeOnPlay: false, jvmArgs: '', gameArgs: '', width: 0, height: 0, skinInGame: true, sharedOptions: true, gpuHigh: true, bgHome: 'portal', themeHue: 272, themeSat: 1,
     ...WINTER_DEFAULTS, // WINTER
     appVersion: app.getVersion(), bgBlur: false, bgBright: 100, notify: true, hoverFx: true, transFx: true, showAfterExit: true, playAura: true, modUpdCheck: true, skinCols: 4, newsRu: true, newsHide: false, newsW: 0, newsH: 0, ...s, playerName: curAcc(s)?.name || 'Player', maxRam: maxRamMb(), skinInGame: s.skinInGame !== false && curAcc(s)?.type !== 'ely', curseforgeKey: s.curseforgeKey || '' }; };
 let lastDiag = null, wasPlaying = false, sessionStart = 0, lastTick = 0, playTimer = null;

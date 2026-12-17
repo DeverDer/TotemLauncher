@@ -22,10 +22,10 @@ function applySkin(gameDir, mc, activeDir, enable, base = 'TotemSkin') {
   const op = path.join(gameDir, 'options.txt'); let cur = ''; try { cur = fs.readFileSync(op, 'utf8'); } catch {}
   let wide, slim; try { wide = fs.readFileSync(path.join(activeDir, 'wide.png')); slim = fs.readFileSync(path.join(activeDir, 'slim.png')); } catch { enable = false; }
   if (enable) { // ресурс-пак пересобирается только когда скин или версия игры изменились (раньше собирался и писался на каждом запуске)
-    const zipPath = path.join(gameDir, 'resourcepacks', base + '.zip'), stamp = zipPath + '.sha', h = crypto.createHash('sha1').update(wide).update(slim).update(String(packFormat(mc))).digest('hex');
+    const zipPath = path.join(gameDir, 'resourcepacks', base + '.zip'), stamp = zipPath + '.sha', h = crypto.createHash('sha1').update(wide).update(slim).update(String(packFormat(mc))).update('mcmeta2').digest('hex');
     let same = false; try { same = fs.existsSync(zipPath) && fs.readFileSync(stamp, 'utf8') === h; } catch {}
     if (!same) { const AdmZip = require('adm-zip'), z = new AdmZip();
-      z.addFile('pack.mcmeta', Buffer.from(JSON.stringify({ pack: { pack_format: packFormat(mc), supported_formats: { min_inclusive: 1, max_inclusive: 999 }, description: 'Скин TotemLauncher' } })));
+      z.addFile('pack.mcmeta', Buffer.from(JSON.stringify({ pack: { pack_format: packFormat(mc), supported_formats: { min_inclusive: 1, max_inclusive: 64 }, min_format: 1, max_format: 999, description: 'Скин TotemLauncher' } })));
       for (const [p, b] of Object.entries(files(wide, slim))) z.addFile(p, b);
       fs.mkdirSync(path.dirname(zipPath), { recursive: true }); const tmp = zipPath + '.' + process.pid + '.tmp'; z.writeZip(tmp); fs.renameSync(tmp, zipPath); try { fs.writeFileSync(stamp, h); } catch {} }
   } else if (!cur) return;

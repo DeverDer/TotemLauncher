@@ -44,6 +44,7 @@ class Instances {
   need(id) { const i = this.get(id); if (!i) throw new Error('Сборка не найдена'); return i; }
   dir(i) { if (!/^[0-9a-f]{12}$/.test(String(i?.id))) throw new Error('Повреждённая запись сборки'); return path.join(this.root, i.id); }
   folder(i, kind) {
+    if (kind === 'root') return this.dir(i); // сама папка сборки («Открыть в проводнике» из меню списка)
     if (kind === 'archive') { const a = path.join(this.dir(i), 'mods-archive'); fs.mkdirSync(a, { recursive: true }); return a; } // вне mods: игра эти файлы не загружает
     if (!KINDS.includes(kind)) throw new Error('Неизвестный раздел'); return path.join(this.dir(i), kind);
   }
@@ -97,6 +98,7 @@ class Instances {
   }
   rename(id, name) { const i = this.need(id); name = String(name || '').replace(/[\u0000-\u001f\u202a-\u202e]/g, '').trim().slice(0, 40); if (!name) throw new Error('Введите название сборки'); i.name = name; this.save(this.all().map((x) => (x.id === id ? i : x))); return i; }
   setMeta(id, patch) { const i = this.need(id); if (patch.origin === 'modpack' || patch.origin === 'user') i.origin = patch.origin; this.save(this.all().map((x) => (x.id === id ? i : x))); return i; }
+  setHidden(id, v) { const i = this.need(id); if (v) i.hidden = true; else delete i.hidden; this.save(this.all().map((x) => (x.id === id ? i : x))); return i; } // скрыта из выпадающих списков выбора; во вкладке «Сборки» остаётся
   setFav(id, v) { const i = this.need(id); i.fav = !!v; this.save(this.all().map((x) => (x.id === id ? i : x))); return i; }
   // Что не подходит сборке: версия Minecraft у мода/ресурс-пака/мира, загрузчик мода. Пустой список — всё в порядке.
   checkCompat(id, kind, paths) {

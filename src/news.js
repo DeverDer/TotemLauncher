@@ -4,7 +4,7 @@
 //   /v2/javaPatchNotes.json — списки изменений Java Edition (релизы и свежие снапшоты), подробный текст по contentPath
 // Все данные приводятся к одному виду, HTML очищается (оставляем только безопасные теги), картинки — только с известных хостов.
 // Перевод на русский (необязательный, настройка newsRu): заголовки/описания и текст новости отправляются в Google Translate;
-// если перевод не получился — остаётся оригинал. Переведённое кэшируется на диске.
+// если перевод не получился — остаётся оригинал, и позже перевод повторяется. Переведённое кэшируется на диске (news-translate-v2.json).
 const crypto = require('crypto'), fs = require('fs'), path = require('path');
 const Feeds = require('./news-feeds');
 
@@ -30,7 +30,7 @@ const plain = (s) => decode(String(s ?? '').replace(/<[^>]*>/g, ' ')).replace(/\
 const sha = (s) => crypto.createHash('sha1').update(String(s)).digest('hex');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function create({ dir, log = () => {}, online = async () => true, translateOn = () => true, base, trUrl, feeds } = {}) {
+function create({ dir, log = () => {}, online = async () => true, translateOn = () => true, base, trUrl, trWait, feeds } = {}) {
   const TB = base === undefined ? testBase() : base;          // тестовый сервер (если задан)
   const ROOT = TB || BASE;
   const FEEDS = (feeds !== undefined ? feeds : TB ? [] : Feeds.SOURCES); // в автотестах с подменой Mojang ленты сайтов не трогаем
@@ -55,33 +55,70 @@ function create({ dir, log = () => {}, online = async () => true, translateOn = 
   const getJson = async (url) => JSON.parse(await get(url));
 
   // ---------- перевод ----------
-  const trFile = dir ? path.join(dir, 'news-translate.json') : null;
-  let trMem = null, trTimer = 0;
-  const trLoad = () => { if (trMem) return trMem; trMem = {}; try { const j = JSON.parse(fs.readFileSync(trFile, 'utf8')); if (j && typeof j === 'object') trMem = j; } catch {} return trMem; };
-  const trSave = () => { if (!trFile) return; clearTimeout(trTimer); trTimer = setTimeout(() => { try { const m = trLoad(), k = Object.keys(m); if (k.length > 4000) for (const x of k.slice(0, k.length - 3000)) delete m[x]; fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(trFile + '.tmp', JSON.stringify(m)); fs.renameSync(trFile + '.tmp', trFile); } catch {} }, 1500); };
+  // Каждый запрос к Google возвращает пары [перевод, исходный фрагмент]. По исходным фрагментам мы точно знаем, какому из отправленных
+  // текстов принадлежит каждый кусок перевода (раньше строки считались по числу «\n», и при слиянии/разбиении строк переводы
+  // «съезжали» на соседние новости и навсегда оседали в кэше). Не сошлось - переводим тексты по одному. Лимиты Google (429) переждём.
+  const trFile = dir ? path.join(dir, 'news-translate-v2.json') : null; // v2: старый кэш мог содержать перепутанные строки - не используем
+  let trMem = null, trTimer = 0, trGate = Promise.resolve();
+  const MINGAP = trUrl ? 0 : 300, TRWAIT = trWait || 900, MAXU = 3500;
+  const trLoad = () => { if (trMem) return trMem; trMem = {}; try { const j = JSON.parse(fs.readFileSync(trFile, 'utf8')); if (j && typeof j === 'object') trMem = j; } catch {} if (dir) { try { fs.rmSync(path.join(dir, 'news-translate.json'), { force: true }); } catch {} } return trMem; };
+  const trSave = () => { if (!trFile) return; clearTimeout(trTimer); trTimer = setTimeout(() => { try { const m = trLoad(), k = Object.keys(m); if (k.length > 4000) for (const x of k.slice(0, k.length - 3000)) delete m[x]; fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(trFile + '.tmp', JSON.stringify(m)); fs.renameSync(trFile + '.tmp', trFile); } catch {} }, 1000); trTimer.unref?.(); };
   const latin = (s) => /[A-Za-z]{3}/.test(s) && !/[А-Яа-яЁё]{3}/.test(s);
-  async function gtx(text) {
-    const r = await fetch(TR_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': UA['User-Agent'] }, body: 'q=' + encodeURIComponent(text), signal: AbortSignal.timeout(12000) });
-    if (!r.ok) throw new Error('translate HTTP ' + r.status);
-    const j = await r.json(); if (!Array.isArray(j) || !Array.isArray(j[0])) throw new Error('translate: неожиданный ответ');
-    return j[0].map((p) => (Array.isArray(p) ? p[0] || '' : '')).join('');
-  }
-  // перевод списка строк (по одной на строку); не получилось — null на месте строки
-  async function trLines(lines, maxChars = 24000) {
-    const mem = trLoad(), out = new Array(lines.length).fill(null), todo = [];
-    let chars = 0;
-    lines.forEach((s, i) => { if (!latin(s)) { out[i] = s; return; } const k = sha(s); if (mem[k]) { out[i] = mem[k]; return; } if ((chars += s.length) <= maxChars) todo.push(i); });
-    for (let p = 0; p < todo.length;) {
-      let q = p, len = 0; const idx = [];
-      while (q < todo.length && idx.length < 60 && len + lines[todo[q]].length < 4200) { idx.push(todo[q]); len += lines[todo[q]].length + 1; q++; }
-      if (!idx.length) { idx.push(todo[q]); q++; }
-      p = q;
+  const gap = () => { const p = trGate.then(() => sleep(MINGAP)); trGate = p.catch(() => {}); return p; }; // между запросами к Google пауза: так реже получаем 429
+  // один запрос: массив пар [перевод, оригинал]; 429/5xx/сеть повторяем с нарастающей паузой
+  async function gtxPairs(text) {
+    let wait = TRWAIT;
+    for (let a = 1; ; a++) {
+      await gap();
       try {
-        const res = (await gtx(idx.map((i) => lines[i]).join('\n'))).replace(/\n+$/, '').split('\n');
-        if (res.length === idx.length) idx.forEach((i, n) => { const v = res[n].trim(); if (v) { out[i] = v; mem[sha(lines[i])] = v; } });
-        else log('news translate: число строк не совпало (' + res.length + '/' + idx.length + ')');
-      } catch (e) { log('news translate: ' + e.message); break; }
+        const r = await fetch(TR_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': UA['User-Agent'] }, body: 'q=' + encodeURIComponent(text), signal: AbortSignal.timeout(12000) });
+        if (r.status === 429 || r.status >= 500) { const ra = Number(r.headers.get('retry-after')); throw Object.assign(new Error('translate HTTP ' + r.status), { retry: true, after: ra > 0 ? Math.min(ra * 1000, 20000) : 0 }); }
+        if (!r.ok) throw new Error('translate HTTP ' + r.status);
+        const j = await r.json(); if (!Array.isArray(j) || !Array.isArray(j[0])) throw new Error('translate: неожиданный ответ');
+        return j[0].filter((p) => Array.isArray(p) && (p[0] != null || p[1] != null)); // записи без текста (транслитерация и т. п.) пропускаем
+      } catch (e) { if (a >= 4 || !(e.retry || e.name === 'TimeoutError' || e instanceof TypeError)) throw e; await sleep(e.after || wait); wait *= 2; }
     }
+  }
+  const tidyTr = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+  // раскладывает пары по отправленным текстам; null, если фрагменты не совпали с тем, что отправляли (тогда переводим по одному)
+  function align(texts, pairs) {
+    const text = texts.join('\n'), cmap = []; let comp = '';
+    for (let k = 0; k < text.length; k++) if (!/\s/.test(text[k])) { cmap.push(k); comp += text[k]; }
+    const starts = []; let o = 0; for (const t of texts) { starts.push(o); o += t.length + 1; }
+    const lineOf = (k) => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= k) lo = m; else hi = m - 1; } return lo; };
+    const res = texts.map(() => ''); let pos = 0;
+    for (const p of pairs) {
+      if (typeof p[0] !== 'string' || typeof p[1] !== 'string') return null;
+      const src = p[1].replace(/\s+/g, ''); if (!src) continue;
+      if (comp.substr(pos, src.length) !== src) return null;
+      const l = lineOf(cmap[pos]); if (l !== lineOf(cmap[pos + src.length - 1])) return null; // кусок захватил две строки - не знаем, как их разделить
+      res[l] += ' ' + p[0]; pos += src.length;
+    }
+    if (pos !== comp.length) return null;
+    const out = res.map(tidyTr); return out.every(Boolean) ? out : null;
+  }
+  async function trBatch(texts) {
+    if (texts.length > 1) { const r = align(texts, await gtxPairs(texts.join('\n'))); if (r) return r; log('news translate: фрагменты не сопоставились, перевожу по одному'); }
+    const out = []; for (const t of texts) { const r = tidyTr((await gtxPairs(t)).map((p) => p[0] || '').join(' ')); out.push(r || null); }
+    return out;
+  }
+  const splitLong = (s) => { // слишком длинную строку режем по предложениям: Google принимает ограниченный объём
+    if (s.length <= MAXU) return [s]; const out = []; let cur = '';
+    for (const p of s.split(/(?<=[.!?…])\s+/)) { cur = cur ? cur + ' ' + p : p; if (cur.length > MAXU) { out.push(cur.slice(0, MAXU)); cur = cur.slice(MAXU); } else if (cur.length > MAXU * .7) { out.push(cur); cur = ''; } }
+    if (cur) out.push(cur); return out;
+  };
+  // перевод списка строк (по одной на строку); не получилось - null на месте строки (в кэш попадают только целиком переведённые строки)
+  async function trLines(lines, maxChars = 60000) {
+    const mem = trLoad(), out = new Array(lines.length).fill(null), units = []; let chars = 0;
+    lines.forEach((s, i) => { if (!latin(s)) { out[i] = s; return; } const k = sha(s); if (mem[k]) { out[i] = mem[k]; return; } if ((chars += s.length) <= maxChars) units.push({ i, parts: splitLong(s), res: [] }); });
+    const flat = []; for (const u of units) u.parts.forEach((t, j) => flat.push({ u, j, t }));
+    for (let p = 0; p < flat.length;) {
+      let q = p, len = 0; while (q < flat.length && q - p < 40 && len + flat[q].t.length < 3800) { len += flat[q].t.length + 1; q++; } if (q === p) q = p + 1;
+      const batch = flat.slice(p, q); p = q;
+      try { const res = await trBatch(batch.map((b) => b.t)); batch.forEach((b, n) => { b.u.res[b.j] = res[n]; }); }
+      catch (e) { log('news translate: ' + e.message); break; } // лимит или сеть: остальное переведём в следующий раз
+    }
+    for (const u of units) { if (u.parts.every((_, j) => u.res[j])) { const v = tidyTr(u.res.join(' ')); if (v) { out[u.i] = v; mem[sha(lines[u.i])] = v; } } }
     trSave(); return out;
   }
 
@@ -195,8 +232,8 @@ function create({ dir, log = () => {}, online = async () => true, translateOn = 
     if (!translateOn()) return {};
     const need = ids.map((id) => byId.get(id)).filter((x) => x && !x._tr);
     if (need.length) {
-      const lines = need.flatMap((x) => [x.title, x.desc || '']), res = await trLines(lines.map((s) => s.replace(/\s+/g, ' ')), 12000);
-      need.forEach((x, i) => { const t = res[i * 2], d = res[i * 2 + 1]; if (t) { x.title = t; if (d || !x.desc) x.desc = d || x.desc; x._tr = 1; } });
+      const lines = need.flatMap((x) => [x.title, x.desc || '']), res = await trLines(lines.map((s) => s.replace(/\s+/g, ' ')), 30000);
+      need.forEach((x, i) => { const t = res[i * 2], d = res[i * 2 + 1]; if (t) x.title = t; if (d) x.desc = d; if (t && (d || !x.desc)) x._tr = 1; }); // готовой считаем новость, у которой переведено и то и другое; иначе доберём при следующем запросе
     }
     const out = {}; for (const id of ids) { const x = byId.get(id); if (x?._tr) out[id] = { title: x.title, desc: x.desc }; } return out;
   }
@@ -231,12 +268,13 @@ function create({ dir, log = () => {}, online = async () => true, translateOn = 
       } else {
         toks = plain(x._text) ? [{ o: 'p' }, { x: plain(x._text) }, { c: 'p' }] : [];
       }
+      let partial = false;
       if (translateOn()) {
         const at = []; toks.forEach((t, i) => { if (t.x !== undefined && latin(t.x)) at.push(i); });
-        const res = await trLines(at.map((i) => toks[i].x), 24000); at.forEach((i, n) => { if (res[n]) toks[i].x = res[n]; });
+        const res = await trLines(at.map((i) => toks[i].x)); at.forEach((i, n) => { if (res[n]) toks[i].x = res[n]; else partial = true; });
       }
       const r = { ok: true, html: serialize(toks), images: [...x.images, ...imgs.filter((u) => !x.images.includes(u))].slice(0, 12), url: x.url };
-      bodyCache.set(key, r); if (bodyCache.size > 40) bodyCache.delete(bodyCache.keys().next().value);
+      if (!partial) bodyCache.set(key, r); if (bodyCache.size > 40) bodyCache.delete(bodyCache.keys().next().value);
       return r;
     } catch (e) { return { ok: false, error: e.message, offline: !(await online().catch(() => false)) }; }
   }

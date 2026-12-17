@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer: ipc, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('totem', {
   setupRun: (shortcut) => ipc.invoke('setup:run', { shortcut }),
   depsInstall: (o) => ipc.invoke('deps:install', o), diagFix: (o) => ipc.invoke('diag:fix', o), diagLog: (id) => ipc.send('diag:log', id), catManual: (o) => ipc.invoke('cat:manual', o),
-  onWinPreMin: (cb) => ipc.on('win:pre-min', () => cb()), onWinRestored: (cb) => ipc.on('win:restored', () => cb()),
+  onWinPreMin: (cb) => ipc.on('win:pre-min', () => cb()), onWinRestored: (cb) => ipc.on('win:restored', () => cb()), onWinMinimized: (cb) => ipc.on('win:minimized', () => cb()),
   uiReady: () => ipc.send('ui:ready'), // интерфейс главного окна готов: персонаж нарисован, данные загружены — можно убирать экран загрузки
   onProgress: (cb) => ipc.on('load:progress', (_e, p) => cb(p)),
   onError: (cb) => ipc.on('load:error', (_e, m) => cb(m)),
@@ -32,7 +32,7 @@ contextBridge.exposeInMainWorld('totem', {
   resetAll: () => ipc.invoke('app:reset'),
   shareMake: (id) => ipc.invoke('share:make', id), sharePeek: (c) => ipc.invoke('share:peek', c), shareImport: (o) => ipc.invoke('share:import', o),
   loadersAvail: () => ipc.invoke('loaders:avail'), openOptifine: () => ipc.send('ext:optifine'),
-  elySkin: (n) => ipc.invoke('skin:ely', n), instStats: (id) => ipc.invoke('inst:stats', id), instRename: (id, n) => ipc.invoke('inst:rename', id, n), instFav: (id, v) => ipc.invoke('inst:fav', id, v), instCheck: (id) => ipc.invoke('inst:check', id),
+  elySkin: (n) => ipc.invoke('skin:ely', n), instStats: (id) => ipc.invoke('inst:stats', id), instRename: (id, n) => ipc.invoke('inst:rename', id, n), instFav: (id, v) => ipc.invoke('inst:fav', id, v), instHide: (id, v) => ipc.invoke('inst:hide', id, !!v), verOpen: (id) => ipc.invoke('ver:open', id), verRemove: (id) => ipc.invoke('ver:remove', id), instCheck: (id) => ipc.invoke('inst:check', id),
   copyText: (t) => ipc.invoke('clip:write', t), errList: () => ipc.invoke('err:list'), errRemove: (id) => ipc.invoke('err:remove', id), errClear: () => ipc.invoke('err:clear'), onErrNew: (cb) => ipc.on('err:new', (_e, r) => cb(r)),
   shortcutCreate: () => ipc.invoke('shortcut:create'), bgPick: () => ipc.invoke('bg:pick'), bgClear: () => ipc.invoke('bg:clear'), skinApply: (w, s) => ipc.invoke('skins:apply', w, s), tgOpen: () => ipc.invoke('tg:open'),
   shotsList: () => ipc.invoke('shots:list'), shotsThumb: (r) => ipc.invoke('shots:thumb', r), shotsFull: (r) => ipc.invoke('shots:full', r), shotsRename: (r, n) => ipc.invoke('shots:rename', r, n),
